@@ -19,3 +19,4 @@ EXPORTS
     VerQueryValueW=Proxy_VerQueryValueW
     DroneCam_GetState
     DroneCam_GetTrail
+    DroneCam_GetPhoto

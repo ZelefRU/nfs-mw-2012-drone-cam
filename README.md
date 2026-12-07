@@ -8,7 +8,9 @@ burnouts, and turns to the cop who spotted you when a pursuit starts.
 
 [Русская версия](README.ru.md) · [Changelog](CHANGELOG.md)
 
-> Version **1.0.0**, the first public release.
+> Version **1.1.0**: the photo mode, a free camera the world loads around, a jump camera with room to move, NFS13Fix's
+> faster simulation. Needs [NewLook](https://github.com/ZelefRU/nfs-mw-2012-new-look) 2.2.0-dev.514 or newer for the
+> menu and the effects.
 
 ## A mod of its own, built as an add-on to NewLook
 
@@ -16,11 +18,11 @@ DroneCam is a separate mod and works without anything else: the camera, the pose
 need only DroneCam. In practice it is made as an add-on to
 [NewLook](https://github.com/ZelefRU/nfs-mw-2012-new-look) (the lighting overhaul by the same author) and is set up the
 NewLook way:
-- **Its settings live in NewLook's menu.** With NewLook 2.1.0 or newer installed, press **P**: the **DRONE CAM** group
+- **Its settings live in NewLook's menu.** With NewLook 2.2.0-dev.514 or newer installed, press **P**: the **DRONE CAM** group
   holds every DroneCam setting, changed live (I / O select, K / L change, J default), with the presets Classic, Dynamic
   and RealDrone. Changes are written to `DroneCam.ini` at once.
 - **Its visual effects are drawn by NewLook:** the nitro look (the picture turns cold blue, loses colour, gains
-  contrast and dark edges), a white flash on hard hits, tail-light trails on nitro, tyre smoke and the nitro plate.
+  contrast and dark edges), a white flash on hard hits, tail-light trails on nitro, tyre smoke and the nitro plate, and the photo mode's depth of field, motion blur and panel.
   Without NewLook these simply do not show.
 - Without NewLook, DroneCam is set up in `DroneCam.ini` (F8 reloads it in game) and with the pose editor keys.
 
@@ -36,14 +38,31 @@ NewLook way:
 - **Nitro dolly zoom:** on nitro the drone comes closer while the FOV widens, so the car keeps its size and the world
   stretches out around it.
 - **Shakes:** wind tremble at high speed, a fast buzz on nitro, a hit on hard crashes.
-- **Jumps and burnouts:** their own poses (free fall detected; gas + brake while standing).
+- **Jumps and burnouts:** their own poses (free fall detected; gas + brake while standing). Over jumps the drone has
+  room: it lags a take-off, drops after a landing faster than it rose, with a landing jolt, a slightly wider view in the
+  air and a light tremble over bumps.
 - **The cop scene:** when a pursuit starts, time slows down for a moment and the camera turns to the cop who saw you,
   then everything goes back.
 - **Idle camera:** after ~30 s without input and the car standing, the drone films the car in slow shots instead of
   the game's own idle scene; any input ends it.
 - **Looking back** works as in the game (the drone lets the game's look-back camera through untouched).
-- **Free camera** (the ' key): fly the camera with the mouse and the keys.
+- **Free camera and photo mode** (the ' key): see below.
 - **Traffic off / on** (F3), for filming.
+
+## Photo mode (new in 1.1.0)
+The free camera (the **'** key) is a photo camera. Time stops as soon as it comes on (press **G** to let it run, and set
+the game's speed in the menu); the world keeps loading around the camera wherever you fly, so far streets are complete.
+- **Move:** E / D / S / F forward, back, left, right; R or Space up, A down; Shift faster; the mouse wheel sets the
+  speed (kept); the mouse or the arrows turn (slower when zoomed in).
+- **Lens:** Ctrl+E / Ctrl+D zoom in / out, Ctrl+S / Ctrl+F roll (Shift: faster).
+- **Follow the car:** the camera can be carried with the car, so a shot in motion keeps its framing.
+- **With NewLook 2.2.0-dev.514 or newer** (the PHOTO group under DRONE CAM in its menu): depth of field from a real
+  lens (aperture, focus on the car or by hand), the motion blur of a camera tracking the car (the car sharp, the road
+  and walls streaked by its speed, shutter time and the longest streak), the HUD hidden, a panel with zoom, focal
+  length, roll, time, aperture, focus and shutter (it can be hidden).
+- The camera can glide (smooth starts and stops) or move plainly; its speed, glide time and the stopped game's speed
+  are in the menu.
+- Turning the camera is even at any frame rate with FPS Unlock (no judder above 60 fps).
 
 **Crash camera (experimental, off by default).** A drone crash scene can replace the game's crash camera
 (`CrashMode=1` in `DroneCam.ini`, or F4 in game). It still has bugs and needs more work, so it ships switched off.
@@ -52,9 +71,10 @@ NewLook way:
 - Need for Speed: Most Wanted (2012), PC (tested: the Steam version, `NFS13.exe` 1.5.0.0).
 - DroneCam is a `version.dll` proxy: no ASI loader needed. It cannot share the game folder with another mod that is
   also a `version.dll` (for example the old "Realistic Plugin"): keep one of them.
-- Recommended: [NewLook](https://github.com/ZelefRU/nfs-mw-2012-new-look) 2.1.0 or newer (the settings menu and the
-  visual effects, see above).
-- Works with MW2012 FPS Unlock (the camera runs on the game's fixed 60 Hz step: `FixedStep=60`).
+- Recommended: [NewLook](https://github.com/ZelefRU/nfs-mw-2012-new-look) 2.2.0-dev.514 or newer (the settings menu,
+  the visual effects and the photo mode's effects, see above). An older NewLook shows no PHOTO settings.
+- Works with MW2012 FPS Unlock (the camera runs on the game's fixed 60 Hz step: `FixedStep=60`) and with NFS13Fix
+  (its faster simulation, 240 Hz for example, is found and used by itself).
 - A gamepad or the keyboard (gas / brake / handbrake / nitro keys and pad buttons are set in `DroneCam.ini`).
 
 ## Install
@@ -75,7 +95,7 @@ Uninstall: delete `version.dll`, `DroneCam.ini`, `DroneCam.log` (and any `DroneC
 | F10 / F5 | edit the right / left drift pose (press again to save) |
 | F11 / F6 | edit the burnout / jump pose |
 | Numpad (while editing) | 4/6 orbit, 8/2 height, 9/3 distance, 7/1 look up / down, + / - FOV, / and * roll, Home / End move the car in the picture, 5 reset, hold 0 for fine steps |
-| ' | free camera |
+| ' | free camera / photo mode (inside: E D S F move, R / Space up, A down, Ctrl+E / D zoom, Ctrl+S / F roll, G time, wheel speed) |
 | F3 | traffic off / on |
 | F9 | record telemetry (a CSV, for tuning) |
 | F4 / F2 | crash scene mode on / off, play the crash scene now (experimental) |

@@ -74,8 +74,13 @@ struct Config {
     float droneVertFreq, droneVertVelMatch, droneVertUp, droneVertDown;
     int   jumpEnabled;
     int   freeCamKey, freeCamMouse, freeCamKeepActive;
-    float freeCamSpeed, freeCamMouseSens;
+    float freeCamSpeed, freeCamMouseSens, freeCamSmooth, freeCamTime;
+    int   freeCamGlide, freeCamFollow, freeCamPhoto;
+    float freeCamFreeze;
+    int   freeCamStream, freeCamMouseEven;   // 1.1.0-dev.8
     float jumpAccel, jumpMinTime, jumpLandKick, jumpLoose, smoothJumpIn, smoothJumpOut;
+    float vertAccelUp, vertAccelDown, jumpLandShake, jumpFov, roadShake;   // 1.1.0-dev.5
+    float jumpVertRoom;   // 1.1.0-dev.6
     Pose  driftRight, driftLeft, burnout, jump;
 };
 
@@ -338,6 +343,12 @@ static const char kDefaultIni[] =
     "JumpMinTime=0.25        ; s of free fall before the jump camera starts\n"
     "JumpLoose=0.75          ; drone stiffness multiplier in the air (lower = trails more)\n"
     "JumpLandKick=0.12       ; how hard the drone dips on landing (fraction of landing speed)\n"
+    "JumpLandShake=0.6       ; the landing's jolt (x ImpactShakeCm at a hard landing; 0 = off)\n"
+    "JumpFov=4               ; deg the view widens in the air\n"
+    "VertAccelUp=10          ; m/s^2 the most the camera speeds up upwards: it lags a take-off (0 = no limit)\n"
+    "VertAccelDown=20        ; m/s^2 downwards: it drops after a landing faster than it rose\n"
+    "RoadShakeCm=0.5         ; cm the camera trembles over bumps (the car's quick ups and downs; 0 = off)\n"
+    "JumpVertRoom=2.5        ; m the drone may fall behind / drop below its place over jumps and hard bumps\n"
     "SmoothJumpIn=0.30\n"
     "SmoothJumpOut=0.80\n"
     "\n"
@@ -758,6 +769,14 @@ static void LoadConfig()
     c.freeCamKeepActive = IniI(S, "FreeCamKeepActive", 1);
     c.freeCamSpeed = IniF(S, "FreeCamSpeed", 12.0f);
     c.freeCamMouseSens = IniF(S, "FreeCamMouseSens", 0.05f);
+    c.freeCamSmooth = Clamp(IniF(S, "FreeCamSmooth", 0.25f), 0.0f, 3.0f);   // (1.1.0: the photo camera glides, s)
+    c.freeCamGlide = IniI(S, "FreeCamGlide", 0);          // (1.1.0: 0 plain, as before; 1 it glides)
+    c.freeCamFollow = IniI(S, "FreeCamFollow", 0);        // (carried with the car)
+    c.freeCamTime = Clamp(IniF(S, "FreeCamTime", 1.0f), 0.02f, 1.0f);   // (the game's speed when not stopped)
+    c.freeCamFreeze = Clamp(IniF(S, "FreeCamFreeze", 0.0005f), 0.0f, 0.1f);   // (1.1.0 dev.3: the game's speed when stopped: at 0 the game draws no new picture)
+    c.freeCamPhoto = IniI(S, "FreeCamPhoto", 1);          // (the photo mode: time stopped at once; NewLook's panel, effects)
+    c.freeCamStream = IniI(S, "FreeCamStream", 1);        // (1.1.0-dev.8: the world streams around the free camera, not the car)
+    c.freeCamMouseEven = IniI(S, "FreeCamMouseEven", 1);  // (1.1.0-dev.8: the mouse spread evenly over the 60 Hz steps: no judder above 60 fps)
     IniKeys("HandbrakeKeys", "0x20", c.handbrakeKeys);
     c.padHandbrakeButtons = IniI(S, "PadHandbrakeButtons", 0x4000);
     c.handbrakeBoost = Clamp(IniF(S, "HandbrakeBoost", 0.5f), 0.1f, 1.0f);
@@ -794,6 +813,12 @@ static void LoadConfig()
     c.jumpMinTime = IniF(S, "JumpMinTime", 0.25f);
     c.jumpLoose = Clamp(IniF(S, "JumpLoose", 0.75f), 0.05f, 1.0f);
     c.jumpLandKick = IniF(S, "JumpLandKick", 0.12f);
+    c.jumpLandShake = Clamp(IniF(S, "JumpLandShake", 0.6f), 0.0f, 3.0f);   // 1.1.0-dev.5
+    c.jumpFov = Clamp(IniF(S, "JumpFov", 4.0f), -20.0f, 30.0f);
+    c.vertAccelUp = Clamp(IniF(S, "VertAccelUp", 10.0f), 0.0f, 200.0f);
+    c.vertAccelDown = Clamp(IniF(S, "VertAccelDown", 20.0f), 0.0f, 200.0f);
+    c.roadShake = Clamp(IniF(S, "RoadShakeCm", 0.5f), 0.0f, 10.0f) * 0.01f;
+    c.jumpVertRoom = Clamp(IniF(S, "JumpVertRoom", 2.5f), 0.0f, 8.0f);   // 1.1.0-dev.6
     c.smoothJumpIn = IniF(S, "SmoothJumpIn", 0.30f);
     c.smoothJumpOut = IniF(S, "SmoothJumpOut", 0.80f);
     Pose jd = { -15.0f, 0.5f, 5.2f, 0.5f, 0.0f, 6.0f, 0.9f };
@@ -1788,6 +1813,8 @@ struct State {
     History hist;
     V3 vel;
     float speed, accel, yawRate, drift, side, master, burn, burnTimer, brake, nitro, nitroFx, dolly, pFx, pDolly, punchT, impact;
+    float land, ayLow, rough;
+    float vroom, vdMin, vdMax; bool vdLog;   // 1.1.0-dev.6: the jump's vertical room (0..1), its travel (for the log)   // 1.1.0-dev.5: the landing's jolt (its own: no flash), the car's slow vertical acceleration, the road's bumps
     bool impactLatched;
     double idleLast, idleStart; PadGamepad idlePad; float idleW; bool idleOn, idleKept, idleGameOff, idlePrevRaw;
     WORD lastPadButtons;
@@ -1958,8 +1985,24 @@ static void ApplyPose(const Pose& p, float w, float side, float baseYawErr, floa
 // ---------------------------------------------------------------- free camera
 // ' toggles it: E D forward / back, S F sideways, R / Space up, W down, the mouse or arrows turn, arrows or the mouse turn, Shift fast, Ctrl slow.
 // The car's controls are taken while it flies (same switch as the crash scene) and given back after.
-struct FreeCam { bool active, key, looking; V3 pos; float yaw, pitch; POINT anchor; };
+// 1.1.0: the photo mode (the free camera is it): zoom Z / X, roll Q / T, Backspace both back; C follows the car; G
+// freezes time, , and . slower / faster; the camera glides (FreeCamSmooth). NewLook reads it (DroneCam_GetPhoto): its
+// panel, depth of field and the motion blur (the car sharp, the world streaked by the car's speed)
+struct FreeCam { bool active, key, looking; V3 pos; float yaw, pitch; POINT anchor;
+                 float roll, fov, fovGame; bool follow, frozen, haveT; float timeScale; V3 lastT, carVel;
+                 bool sInit; V3 sPos; float sYaw, sPitch, sRoll, sFov;
+                 bool kFollow, kFreeze, kSlower, kFaster, kReset; };
+static volatile LONG g_wheel;   // the mouse wheel's turns while the free camera is on (its speed)
+static HHOOK g_wheelHook;
 static FreeCam g_free;
+struct DcPhoto { unsigned long tick; int active, frozen, follow; float fov, fovGame, roll, timeScale;
+                 float carVel[3], carPos[3], camPos[3]; float smooth, camSpeed; };
+static DcPhoto g_photo;
+extern "C" __declspec(dllexport) const DcPhoto* __stdcall DroneCam_GetPhoto() { return &g_photo; }
+static volatile DWORD g_camTick;      // (GetTickCount of the last camera update: the freeze's watch)
+static volatile float g_scaleWrote = -1.0f;   // the game's speed we wrote last (-1: none, the game's own)
+static void Photo_RestoreScale();
+static volatile float g_freezeMin;    // the speed a freeze writes (0; 1e-4 when 0 stops the camera's updates)
 
 // 0.22: NewLook's menu (P, its DRONE CAM group) reads and changes our [DroneCam] settings by their ini keys: a change
 // is written to the ini and the config read again at the next camera update (the game's thread)
@@ -2019,6 +2062,29 @@ extern "C" __declspec(dllexport) void __cdecl DroneCam_SetFreeCam(const float* i
 }
 extern "C" __declspec(dllexport) void __cdecl DroneCam_HoldFreeCam(int hold) { InterlockedExchange(&g_freeHold, hold ? 1 : 0); }
 
+// 1.1.0: the mouse wheel sets the free camera's speed: a hook on the game window's thread's messages (taken away from
+// the game while the free camera is on)
+static LRESULT CALLBACK WheelHook(int code, WPARAM wp, LPARAM lp)
+{
+    if (code >= 0 && wp == PM_REMOVE && lp) {
+        MSG* m = (MSG*)lp;
+        if (m->message == WM_MOUSEWHEEL && g_free.active) {
+            InterlockedExchangeAdd(&g_wheel, (short)HIWORD(m->wParam));
+            m->message = WM_NULL;
+        }
+    }
+    return CallNextHookEx(g_wheelHook, code, wp, lp);
+}
+static void WheelHookOn()
+{
+    if (g_wheelHook) return;
+    HWND w = GetForegroundWindow();
+    DWORD pid = 0, tid = w ? GetWindowThreadProcessId(w, &pid) : 0;
+    if (!tid || pid != GetCurrentProcessId()) return;
+    g_wheelHook = SetWindowsHookExA(WH_GETMESSAGE, WheelHook, 0, tid);
+    Log("free camera: the mouse wheel %s (thread %lu)", g_wheelHook ? "hooked" : "not hooked", tid);
+}
+
 // the mouse is held at the centre of the game window (NewLook's editor uses the same point)
 static void FreeCam_Anchor()
 {
@@ -2032,14 +2098,51 @@ static void FreeCam_Anchor()
     } else GetCursorPos(&g_free.anchor);
 }
 
-static void FreeCam_Step(float* M, V3 R, V3 U, V3 F, V3 P, float dt)
+static void FreeCam_Step(float* M, V3 R, V3 U, V3 F, V3 P, V3 T, float* fov, float dt)
 {
     const Config& c = g_cfg;
     FreeCam& f = g_free;
     bool fg = GameIsForeground() && !g_freeHold;   // (held by NewLook's benchmark: no input)
     float hs = Dot(Cross(R, U), F) < 0.0f ? 1.0f : -1.0f;   // which way a growing yaw turns on screen
+    if (!(f.fovGame > 1.0f && f.fovGame < 170.0f)) f.fovGame = (*fov > 1.0f && *fov < 170.0f) ? *fov : 60.0f;
+    if (!(f.fov > 1.0f)) f.fov = f.fovGame;
+    // the car: followed (the camera carried with it), its speed (per game second: for the blur, kept while frozen)
+    V3 carStep = { 0, 0, 0 };
+    if (Finite(T)) {
+        if (f.haveT && Len(T - f.lastT) < 25.0f) {
+            carStep = T - f.lastT;
+            float gs = f.frozen ? 0.0f : f.timeScale;
+            if (gs > 0.02f && dt > 0.0f) {
+                V3 v = carStep * (1.0f / (dt * gs));
+                float a = 1.0f - expf(-dt / 0.15f);
+                f.carVel = f.carVel + (v - f.carVel) * a;
+            }
+        }
+        f.lastT = T; f.haveT = true;
+    }
+    f.follow = c.freeCamFollow != 0;
+    if (f.follow) { f.pos = f.pos + carStep; if (f.sInit) f.sPos = f.sPos + carStep; }
+    bool ctl = fg && KeyDown(VK_CONTROL);
+    if (ctl) {   // Ctrl+E / D zoom in / out, Ctrl+S / F roll (Shift: faster)
+        float k = KeyDown(VK_SHIFT) ? 3.0f : 1.0f;
+        if (KeyDown('E')) f.fov *= expf(-0.7f * dt * k);
+        if (KeyDown('D')) f.fov *= expf(0.7f * dt * k);
+        f.fov = Clamp(f.fov, 3.0f, 130.0f);
+        if (KeyDown('S')) f.roll -= 30.0f * dt * k;
+        if (KeyDown('F')) f.roll += 30.0f * dt * k;
+        if (f.roll > 180.0f) f.roll -= 360.0f; else if (f.roll < -180.0f) f.roll += 360.0f;
+    }
+    {   // the wheel: the speed x1.2 a notch, kept in the ini
+        LONG wh = InterlockedExchange(&g_wheel, 0);
+        if (wh) {
+            g_cfg.freeCamSpeed = Clamp(c.freeCamSpeed * powf(1.2f, wh / 120.0f), 0.5f, 200.0f);
+            char b[32]; _snprintf(b, sizeof(b) - 1, "%.2f", g_cfg.freeCamSpeed); b[sizeof(b) - 1] = 0;
+            WritePrivateProfileStringA("DroneCam", "FreeCamSpeed", b, g_iniPath);
+        }
+    }
     if (fg) {
-        float turn = 40.0f * kDeg * dt * (KeyDown(VK_CONTROL) ? 0.3f : 1.0f);
+        float zs = Clamp(f.fov / f.fovGame, 0.1f, 1.5f);   // (zoomed in: the mouse and the arrows turn slower)
+        float turn = 40.0f * kDeg * dt * (KeyDown(VK_CONTROL) ? 0.3f : 1.0f) * zs;
         if (KeyDown(VK_LEFT)) f.yaw -= turn * hs;
         if (KeyDown(VK_RIGHT)) f.yaw += turn * hs;
         if (KeyDown(VK_UP)) f.pitch += turn;
@@ -2056,33 +2159,128 @@ static void FreeCam_Step(float* M, V3 R, V3 U, V3 F, V3 P, float dt)
         bool look = c.freeCamMouse && !(captured && captured());
         if (look && !f.looking) FreeCam_Anchor();
         f.looking = look;
+        // 1.1.0-dev.8: with FPS Unlock this runs once per 60 Hz step, but the steps fall on rendered frames: the real time
+        // between two reads wobbles 10..23 ms at 100-200 fps, so the mouse counts read per step did too (+-35 %), while
+        // every step is shown 1/60 s long (FPS Unlock blends the view): turning judderd. The counts are now kept and
+        // given out at the steps' pace: a step longer than 1/60 s hands the rest to the next (nothing is lost)
+        static double mouseT;
+        static float pendX, pendY;
+        double mnow = Now();
+        float mdt = (float)(mnow - mouseT);
+        mouseT = mnow;
         if (look) {
             POINT cp;
             if (GetCursorPos(&cp)) {
-                f.yaw += (cp.x - f.anchor.x) * c.freeCamMouseSens * kDeg * hs;
-                f.pitch -= (cp.y - f.anchor.y) * c.freeCamMouseSens * kDeg;
+                pendX += (float)(cp.x - f.anchor.x);
+                pendY += (float)(cp.y - f.anchor.y);
                 SetCursorPos(f.anchor.x, f.anchor.y);
             }
-        }
+            float frac = 1.0f;
+            if (c.freeCamMouseEven && dt > 0.0f && mdt > dt && mdt < 0.25f) frac = dt / mdt;
+            float ux = pendX * frac, uy = pendY * frac;
+            pendX -= ux; pendY -= uy;
+            f.yaw += ux * c.freeCamMouseSens * kDeg * hs * zs;
+            f.pitch -= uy * c.freeCamMouseSens * kDeg * zs;
+        } else { pendX = pendY = 0.0f; }
         f.pitch = Clamp(f.pitch, -89.0f * kDeg, 89.0f * kDeg);
     }
     V3 fwd = { sinf(f.yaw) * cosf(f.pitch), sinf(f.pitch), cosf(f.yaw) * cosf(f.pitch) };
     V3 up0 = { 0, 1, 0 };
     V3 right = Norm(Cross(up0, fwd));
-    V3 up = Cross(fwd, right);
     if (Dot(Cross(R, U), F) < 0.0f) right = right * -1.0f;  // match the game's handedness
-    if (fg) {
-        float k = KeyDown(VK_SHIFT) ? 4.0f : KeyDown(VK_CONTROL) ? 0.25f : 1.0f;
+    if (fg && !ctl) {   // (1.1.0: A down, W left to the game; Ctrl: zoom and roll instead; the wheel: the speed)
+        float k = KeyDown(VK_SHIFT) ? 4.0f : 1.0f;
         float v = c.freeCamSpeed * k * dt;
         if (KeyDown('E')) f.pos = f.pos + fwd * v;
         if (KeyDown('D')) f.pos = f.pos - fwd * v;
         if (KeyDown('S')) f.pos = f.pos + right * v;
         if (KeyDown('F')) f.pos = f.pos - right * v;
         if (KeyDown('R') || KeyDown(VK_SPACE) || KeyDown(VK_PRIOR)) f.pos = f.pos + up0 * v;
-        if (KeyDown('W') || KeyDown(VK_NEXT)) f.pos = f.pos - up0 * v;
+        if (KeyDown('A') || KeyDown(VK_NEXT)) f.pos = f.pos - up0 * v;
     }
-    if (Finite(f.pos) && Finite(fwd)) { Store(M, right); Store(M + 4, up); Store(M + 8, fwd); Store(M + 12, f.pos); }
+    // 1.1.0: what is shown glides after where the keys and the mouse put it (FreeCamSmooth: its time, s; 0 none)
+    if (!f.sInit || !Finite(f.sPos)) { f.sInit = true; f.sPos = f.pos; f.sYaw = f.yaw; f.sPitch = f.pitch; f.sRoll = f.roll; f.sFov = f.fov; }
+    float a = c.freeCamGlide && c.freeCamSmooth > 0.001f && !g_freeHold ? 1.0f - expf(-dt / c.freeCamSmooth) : 1.0f;   // (1.1.0: plain by default)
+    float dy = f.yaw - f.sYaw;
+    while (dy > 3.14159265f) { dy -= 6.2831853f; f.sYaw += 6.2831853f; }
+    while (dy < -3.14159265f) { dy += 6.2831853f; f.sYaw -= 6.2831853f; }
+    f.sPos = f.sPos + (f.pos - f.sPos) * a;
+    f.sYaw += dy * a; f.sPitch += (f.pitch - f.sPitch) * a; f.sRoll += (f.roll - f.sRoll) * a;
+    f.sFov *= powf(f.fov / f.sFov, a);
+    V3 sf = { sinf(f.sYaw) * cosf(f.sPitch), sinf(f.sPitch), cosf(f.sYaw) * cosf(f.sPitch) };
+    V3 sr = Norm(Cross(up0, sf));
+    V3 su = Cross(sf, sr);
+    if (Dot(Cross(R, U), F) < 0.0f) sr = sr * -1.0f;
+    float rc = cosf(f.sRoll * kDeg), rs = sinf(f.sRoll * kDeg) * -hs;   // (the roll: Q to the left, T to the right on screen)
+    V3 r2 = sr * rc + su * rs, u2 = su * rc - sr * rs;
+    if (Finite(f.sPos) && Finite(sf) && Finite(r2) && Finite(u2)) { Store(M, r2); Store(M + 4, u2); Store(M + 8, sf); Store(M + 12, f.sPos); }
+    if (f.sFov > 1.0f && f.sFov < 170.0f) *fov = f.sFov;
     Control_Suspend();
+}
+
+// 1.1.0-dev.8: the world's streaming follows the free camera. From the decrypted image: the world streamer is
+// [[0x10EDADC] + 4] (state +0xEF858, 0xC = the world loaded). Its focus mode +0xEF868: 1 = a position the game posts
+// (message 4: the focus +0xEF810, its direction +0xEF820), 2 = the render view's camera (message 5: view block
+// [[0x10EDAF4] + 4] +0x140 the position, +0x130 the forward axis), 3 = locked at a position (message 0x17; messages 4 and
+// 5 leave it alone, 0x18 unlocks to 0), 4 / 5 loading moves. Each frame 0x558740 (from 0x55AE50) hands the focus to
+// 0x5586E0, which picks the sections to load. In the free camera the focus stayed where the game posted it (at the car):
+// no sections, lights or LODs loaded around the camera. It is now locked (3) at the camera while the free camera is
+// on, and given back after
+struct StreamLock { bool on; DWORD w; int oldMode; float oldPos[4], oldDir[4]; DWORD nextLog; };
+static StreamLock g_stream;
+static DWORD Stream_World()
+{
+    DWORD p = 0, w = 0;
+    if (!SafeRead((void*)0x10EDADC, &p, 4) || !p || !SafeRead((void*)(p + 4), &w, 4) || w < 0x10000) return 0;
+    int st = -1;
+    if (!SafeRead((void*)(w + 0xEF858), &st, 4) || st != 0xC) return 0;   // (the world not loaded: leave it alone)
+    return w;
+}
+static void Stream_Release(const char* why)
+{
+    if (!g_stream.on) return;
+    g_stream.on = false;
+    DWORD w = Stream_World();
+    if (!w || w != g_stream.w) { Log("free camera: streaming focus dropped (%s, the world changed)", why); return; }
+    __try {
+        int* mode = (int*)(w + 0xEF868);
+        if (*mode == 3) {   // (still ours: what it was before, and the game posts its own focus again)
+            memcpy((void*)(w + 0xEF810), g_stream.oldPos, 16);
+            memcpy((void*)(w + 0xEF820), g_stream.oldDir, 16);
+            *mode = g_stream.oldMode;
+        }
+    } __except (EXCEPTION_EXECUTE_HANDLER) {}
+    Log("free camera: streaming focus given back to the game (mode %d, %s)", g_stream.oldMode, why);
+}
+static void Stream_Follow(V3 pos, V3 fwd)
+{
+    if (!g_cfg.freeCamStream || !Finite(pos) || !Finite(fwd)) { Stream_Release("off"); return; }
+    DWORD w = Stream_World();
+    if (!w) { if (g_stream.on && g_stream.w) { g_stream.on = false; Log("free camera: streaming focus dropped (no world)"); } return; }
+    if (g_stream.on && w != g_stream.w) g_stream.on = false;   // (another world: take it again)
+    __try {
+        int* mode = (int*)(w + 0xEF868);
+        if (!g_stream.on) {
+            int m = *mode;
+            if (m == 4 || m == 5 || m < 0 || m > 5) return;   // (the game is moving the world itself: wait)
+            g_stream.on = true; g_stream.w = w; g_stream.oldMode = m;
+            memcpy(g_stream.oldPos, (void*)(w + 0xEF810), 16);
+            memcpy(g_stream.oldDir, (void*)(w + 0xEF820), 16);
+            Log("free camera: streaming focus taken (game mode %d at %.1f %.1f %.1f; camera at %.1f %.1f %.1f)",
+                m, g_stream.oldPos[0], g_stream.oldPos[1], g_stream.oldPos[2], pos.x, pos.y, pos.z);
+        }
+        int m = *mode;
+        if (m == 4 || m == 5) return;   // (a loading move started meanwhile: the game's)
+        float* fp = (float*)(w + 0xEF810);
+        float* fd = (float*)(w + 0xEF820);
+        fp[0] = pos.x; fp[1] = pos.y; fp[2] = pos.z; fp[3] = 1.0f;
+        fd[0] = fwd.x; fd[1] = fwd.y; fd[2] = fwd.z; fd[3] = 0.0f;
+        *mode = 3;
+    } __except (EXCEPTION_EXECUTE_HANDLER) { g_stream.on = false; return; }
+    if (g_cfg.logLevel >= 1 && GetTickCount() - g_stream.nextLog < 0x80000000u) {
+        g_stream.nextLog = GetTickCount() + 5000;
+        Log("free camera: streaming around %.1f %.1f %.1f", pos.x, pos.y, pos.z);
+    }
 }
 
 static void FreeCam_Toggle(V3 F, V3 P)
@@ -2090,6 +2288,11 @@ static void FreeCam_Toggle(V3 F, V3 P)
     FreeCam& f = g_free;
     f.active = !f.active;
     if (f.active) {
+        f.roll = 0.0f; f.fov = 0.0f; f.fovGame = 0.0f; f.follow = false; f.frozen = g_cfg.freeCamPhoto != 0; f.timeScale = 1.0f;   // (the photo mode: time stopped at once)
+        WheelHookOn();
+        f.haveT = false; f.sInit = false;
+        f.carVel = Finite(g_st.vel) ? g_st.vel : V3{ 0, 0, 0 };   // (1.1.0-dev.4: the car's speed before entering: time is stopped at once, so it can't be measured here)
+        Log("photo: car speed at entry %.1f km/h", Len(f.carVel) * 3.6f);
         f.pos = P;
         f.yaw = atan2f(F.x, F.z);
         f.pitch = asinf(Clamp(F.y, -1.0f, 1.0f));
@@ -2099,6 +2302,9 @@ static void FreeCam_Toggle(V3 F, V3 P)
     } else {
         Control_Resume();
         ResetMotion();
+        Photo_RestoreScale();
+        Stream_Release("free camera off");
+        g_photo.active = 0; ++g_photo.tick;
         Log("free camera: off");
     }
 }
@@ -2244,6 +2450,53 @@ static void CopRestore(const char* why)
     if (g_cop.active) Log("cop scene: %s", why);
     g_cop.active = false;
 }
+// 1.1.0: the photo mode's time: G freezes (the game's speed 0), , and . slower / faster (1, 1/2, 1/4, 1/10, 1/20, 1/50).
+// Written every camera update while the free camera is on; the game's own (1) back when it ends or the camera stops
+static const float kPhotoSpeeds[] = { 1.0f, 0.5f, 0.25f, 0.1f, 0.05f, 0.02f };
+static void Photo_WriteScale(float s)
+{
+    DWORD sa = ClockScaleAddr();
+    if (!sa) return;
+    __try { *(float*)sa = s; } __except (EXCEPTION_EXECUTE_HANDLER) { return; }
+    g_scaleWrote = s;
+}
+static void Photo_RestoreScale()
+{
+    if (g_scaleWrote >= 0.0f) { Photo_WriteScale(1.0f); g_scaleWrote = -1.0f; }
+}
+static DWORD WINAPI Photo_Watch(void*)
+{
+    // the camera's updates stop (a menu, a load; or the game's speed 0 stops them): the game's speed back to normal
+    // so nothing stays frozen; if a freeze itself stopped them, freezes write a speed just above 0 from then on
+    for (;;) {
+        Sleep(100);
+        if (g_scaleWrote < 0.0f || GetTickCount() - g_camTick < 400) continue;
+        if (g_scaleWrote == 0.0f && g_freezeMin == 0.0f) {
+            g_freezeMin = 1e-4f;
+            Photo_WriteScale(g_freezeMin);
+            Log("photo: the game's speed 0 stopped the camera: freezing at %g instead", g_freezeMin);
+        } else {
+            Photo_WriteScale(1.0f); g_scaleWrote = -1.0f;
+            Log("photo: the camera stopped (a menu?): the game's speed back to normal");
+        }
+    }
+}
+static void Photo_Time(bool fg)
+{
+    FreeCam& f = g_free;
+    static bool started;
+    if (!started) { started = true; HANDLE h = CreateThread(0, 0, Photo_Watch, 0, 0, 0); if (h) CloseHandle(h); }
+    if (fg) {
+        if (KeyPressed('G', f.kFreeze)) { f.frozen = !f.frozen; Log("photo: time %s", f.frozen ? "frozen" : "runs"); }
+    }
+    f.timeScale = g_cfg.freeCamTime;
+    float want = f.frozen ? (g_freezeMin > 0.0f ? g_freezeMin : g_cfg.freeCamFreeze) : f.timeScale;
+    if (want != 1.0f || g_scaleWrote >= 0.0f) {
+        if (want == 1.0f) Photo_RestoreScale();
+        else Photo_WriteScale(want);   // (every update: the game may set its own again)
+    }
+}
+
 static void PursuitProbe(double now)
 {
     DWORD w = 0, rc = 0, ps = 0, ck = 0, ck1 = 0;
@@ -2288,6 +2541,31 @@ static void PursuitProbe(double now)
 }
 
 static volatile LONG g_fxTick;   // (0.34: counts the updates that set the nitro look: NewLook fades it out when it stops)
+// 1.1.0-dev.7: NFS13Fix (GAMEFIX) runs the game's simulation at its FrameRate (0 = the monitor's refresh rate, e.g. 240 Hz),
+// not 60: with FixedStep=60 every step was taken as 1/60 s: speed, acceleration and drift 4x too small (no drift camera).
+// FixedStep left at 60 with NFS13Fix: its rate, worked out as it does (its ini by the game, else the monitor's rate).
+static float SimRate(float iniStep)
+{
+    static float rate = -1.0f;
+    if (rate >= 0.0f) return rate;
+    rate = iniStep;
+    if (iniStep == 60.0f && GetModuleHandleA("NFS13Fix.asi")) {
+        char ini[MAX_PATH];
+        strncpy(ini, g_iniPath, MAX_PATH - 1); ini[MAX_PATH - 1] = 0;
+        char* sl = strrchr(ini, 92);
+        if (sl) { strcpy(sl + 1, "NFS13Fix.ini"); }
+        int r = GetPrivateProfileIntA("Fix", "FrameRate", 0, ini);
+        if (r <= 0) {
+            DEVMODEA dm = {}; dm.dmSize = sizeof(dm);
+            r = EnumDisplaySettingsA(NULL, ENUM_CURRENT_SETTINGS, &dm) && dm.dmDisplayFrequency > 1 ? (int)dm.dmDisplayFrequency : 60;
+        }
+        if (r < 30) r = 30; if (r > 500) r = 500;
+        rate = (float)r;
+        Log("NFS13Fix (GAMEFIX) in the game: its simulation at %d Hz, our step 1/%d s (FixedStep=60 in the ini taken as 'the game's')", r, r);
+    }
+    return rate;
+}
+
 static void Update(unsigned char* obj)
 {
     State& s = g_st;
@@ -2312,7 +2590,7 @@ static void Update(unsigned char* obj)
     // frames: the PC's clock between them wobbles 14..17 ms with a 30 ms + 1 ms pair every ~12 steps, while the car
     // moved exactly 1/60 s each time: the drone's spring and the speed estimate jerked with it ("the car twitches in
     // the frame"). The game's own step instead.
-    else if (c.fixedStep > 0.0f) dt = 1.0f / c.fixedStep;
+    else if (c.fixedStep > 0.0f) dt = 1.0f / SimRate(c.fixedStep);
     s.time += dt;
     const double st = s.time;   // (the simulation's clock: the car's history is timed by it)
 
@@ -2442,7 +2720,9 @@ static void Update(unsigned char* obj)
         static DWORD said;
         if (GetTickCount() - said > 5000) { said = GetTickCount(); Log("free camera: kept the gameplay camera on (idle scene)"); }
     }
+    g_camTick = GetTickCount();
     if (!active || !Finite(P) || !Finite(T) || !Finite(F) || !(*fov > 1.0f && *fov < 170.0f)) {
+        Photo_RestoreScale();   // (1.1.0: a menu over the photo mode: time runs there)
         ResetMotion();
         g_crash.active = false; g_sceneRunning = 0;
         Control_Resume();
@@ -2457,9 +2737,20 @@ static void Update(unsigned char* obj)
     }
     if (g_free.active) {
         g_crash.active = false; g_sceneRunning = 0;
-        FreeCam_Step(M, R, U, F, P, dt);
+        Photo_Time(fg && !g_freeHold);
+        FreeCam_Step(M, R, U, F, P, T, fov, dt);
+        Stream_Follow(Load(M + 12), Load(M + 8));   // (1.1.0-dev.8: the world loads around the free camera)
+        g_photo.active = 1; g_photo.frozen = g_free.frozen; g_photo.follow = g_free.follow;
+        g_photo.fov = g_free.fov; g_photo.fovGame = g_free.fovGame; g_photo.roll = g_free.roll;
+        g_photo.timeScale = g_free.frozen ? 0.0f : g_free.timeScale; g_photo.smooth = c.freeCamGlide ? c.freeCamSmooth : 0.0f; g_photo.camSpeed = g_cfg.freeCamSpeed;
+        g_photo.carVel[0] = g_free.carVel.x; g_photo.carVel[1] = g_free.carVel.y; g_photo.carVel[2] = g_free.carVel.z;
+        g_photo.carPos[0] = T.x; g_photo.carPos[1] = T.y; g_photo.carPos[2] = T.z;
+        g_photo.camPos[0] = g_free.sPos.x; g_photo.camPos[1] = g_free.sPos.y; g_photo.camPos[2] = g_free.sPos.z;
+        ++g_photo.tick;
         return;
     }
+    if (g_photo.active) { g_photo.active = 0; ++g_photo.tick; }
+    Photo_RestoreScale();
 
     V3 D = P - T;
     float hd = sqrtf(D.x * D.x + D.z * D.z);
@@ -2686,7 +2977,11 @@ static void Update(unsigned char* obj)
             s.airTime = 0.0f;
             float impact = s.jumpVy < 0.0f ? (-s.jumpVy < 8.0f ? -s.jumpVy : 8.0f) : 0.0f;
             s.du.y -= impact * c.jumpLandKick;  // the drone dips with the landing
-            Log("jump: landed after %.2f s, vertical speed %.1f m/s", s.jumpTime, s.jumpVy);
+            // 1.1.0-dev.5: and a jolt (the impact shake's rattle, without the flash), by the landing's speed (2 m/s a
+            // touch, 8 a hard one)
+            float lk = Clamp((impact - 1.5f) / 6.5f, 0.0f, 1.0f) * c.jumpLandShake;
+            if (lk > s.land) s.land = lk;
+            Log("jump: landed after %.2f s, vertical speed %.1f m/s (jolt %.2f, dip %.2f m/s)", s.jumpTime, s.jumpVy, lk, impact * c.jumpLandKick);
         }
     } else if (falling) {
         s.airTime += dt;
@@ -2698,6 +2993,15 @@ static void Update(unsigned char* obj)
         s.airTime = 0.0f;
     }
     s.jump = Smooth(s.jump, s.jumpActive ? 1.0f : 0.0f, dt, s.jumpActive ? c.smoothJumpIn : c.smoothJumpOut);
+    // 1.1.0-dev.5: the landing's jolt dies away over ~0.35 s; the road's bumps: the car's quick vertical acceleration
+    // (its own minus its slow part over 0.4 s), not in the air, more with speed
+    s.land *= expf(-dt / 0.12f);
+    if (s.land < 1e-3f) s.land = 0.0f;
+    s.ayLow = Smooth(s.ayLow, s.ay, dt, 0.4f);
+    {
+        float bump = s.jumpActive ? 0.0f : Clamp(fabsf(s.ay - s.ayLow) / 8.0f, 0.0f, 1.0f) * SmoothStep(4.0f, 25.0f, s.speed);
+        s.rough = Smooth(s.rough, bump, dt, bump > s.rough ? 0.04f : 0.25f);
+    }
 
     // --- braking at speed and nitro
     s.brake = s.speed > c.brakeMinSpeed ? Clamp(-s.accel / c.brakeRef, 0.0f, 1.0f) : 0.0f;
@@ -2767,6 +3071,7 @@ static void Update(unsigned char* obj)
     if (s.lookBack) wb = wj = wd = 0.0f;   // (0.44)
     dd += (1.0f - wb) * hd * (c.accelPull * an + c.speedPull * sn - c.brakePull * s.brake + c.nitroPull * s.nitro);
     dfov += (1.0f - wb) * (c.fovSpeed * sn + c.fovAccel * an - c.fovBrake * s.brake + c.fovNitro * s.nitro);
+    dfov += c.jumpFov * wj;   // 1.1.0-dev.5: wider in the air
     if (wd > 0.0f && s.speed > c.minSpeed) {
         float yawBack = atan2f(-s.vel.x, -s.vel.z);
         dyaw += WrapPi(yawBack - yawD) * c.driftFollow * wd;
@@ -2853,6 +3158,15 @@ static void Update(unsigned char* obj)
                 // velocity the drone falls short of the car's (only at speed, drives the trailing)
                 V3 slack = { -(1.0f - c.droneVelMatch) * s.vel.x, -(1.0f - c.droneVertVelMatch) * s.vel.y,
                              -(1.0f - c.droneVelMatch) * s.vel.z };
+                // 1.1.0-dev.6: room to move vertically (the limits below kept the dev.5 lag and dip to a few cm):
+                // opens at once with a jump or a hard vertical kick of the car (a ramp's lip, a landing), closes
+                // slowly; the drone is let back in softly, no snap
+                {
+                    float kick = SmoothStep(8.0f, 20.0f, fabsf(s.carAcc.y));
+                    float want = wj > kick ? wj : kick;
+                    s.vroom = Smooth(s.vroom, want, dt, want > s.vroom ? 0.03f : 0.9f);
+                    if (s.vroom < 1e-3f) s.vroom = 0.0f;
+                }
                 int steps = (int)(dt * 240.0f) + 1;
                 float h = dt / steps;
                 V3 accSum = { 0, 0, 0 };
@@ -2860,6 +3174,14 @@ static void Update(unsigned char* obj)
                     V3 e = relWant - s.drel, ev = slack - s.du;
                     V3 a = { e.x * k + ev.x * damp, e.y * kv + ev.y * dampv, e.z * k + ev.z * damp };
                     a = a - s.carAcc;  // relative to an accelerating car
+                    // 1.1.0-dev.5: the camera's own vertical acceleration (in the world) limited, more downwards than
+                    // up: a take-off leaves it behind for a moment, a landing it follows down quicker, no snap either way
+                    if (c.vertAccelUp > 0.0f || c.vertAccelDown > 0.0f) {
+                        float aw = a.y + s.carAcc.y;
+                        if (c.vertAccelUp > 0.0f && aw > c.vertAccelUp) aw = c.vertAccelUp;
+                        if (c.vertAccelDown > 0.0f && aw < -c.vertAccelDown) aw = -c.vertAccelDown;
+                        a.y = aw - s.carAcc.y;
+                    }
                     s.du = s.du + a * h;
                     s.drel = s.drel + s.du * h;
                     accSum = accSum + a;
@@ -2876,8 +3198,24 @@ static void Update(unsigned char* obj)
                     float out = Dot(s.du, n);
                     if (out > 0.0f) s.du = s.du - n * out;
                 }
-                if (dev.y > c.droneVertUp) { s.drel.y = relWant.y + c.droneVertUp; if (s.du.y > 0.0f) s.du.y = 0.0f; }
-                if (dev.y < -c.droneVertDown) { s.drel.y = relWant.y - c.droneVertDown; if (s.du.y < 0.0f) s.du.y = 0.0f; }
+                {
+                    float room = c.jumpVertRoom * s.vroom;
+                    float up = c.droneVertUp > room ? c.droneVertUp : room;
+                    float dn = c.droneVertDown > room ? c.droneVertDown : room;
+                    // past the limit: hard as before in normal driving, eased in (0.15 s) while the room closes
+                    float ke = s.vroom > 0.0f ? 1.0f - expf(-dt / 0.15f) : 1.0f;
+                    if (dev.y > up) { s.drel.y -= (dev.y - up) * ke; if (s.du.y > 0.0f) s.du.y = 0.0f; }
+                    if (dev.y < -dn) { s.drel.y += (-dn - dev.y) * ke; if (s.du.y < 0.0f) s.du.y = 0.0f; }
+                    // the log: how far it went
+                    if (s.vroom > 0.05f) {
+                        if (!s.vdLog) { s.vdLog = true; s.vdMin = 0.0f; s.vdMax = 0.0f; }
+                        if (dev.y < s.vdMin) s.vdMin = dev.y;
+                        if (dev.y > s.vdMax) s.vdMax = dev.y;
+                    } else if (s.vdLog) {
+                        s.vdLog = false;
+                        Log("jump camera: travel %.2f m up, %.2f m down", s.vdMax, -s.vdMin);
+                    }
+                }
                 if (s.drel.y < c.droneMinHeight) { s.drel.y = c.droneMinHeight; if (s.du.y < 0.0f) s.du.y = 0.0f; }
                 // Aim eases toward the framing point (also relative to the car).
                 float ka = c.droneAimSmooth > 1e-3f ? 1.0f - expf(-dt / c.droneAimSmooth) : 1.0f;
@@ -3280,10 +3618,13 @@ static void Update(unsigned char* obj)
                 float bx = 0.6f * sinf(t * tw * 19.0f + 0.3f) + 0.4f * sinf(t * tw * 23.7f + 1.1f);   // (the buzz: fast)
                 float by = 0.6f * sinf(t * tw * 17.3f + 2.4f) + 0.4f * sinf(t * tw * 26.1f + 0.8f);
                 float ix = sinf(t * tw * 9.0f), iy = sinf(t * tw * 7.0f + 1.0f);                        // (a hit: a rattle)
-                float px = c.speedShake * sp * wx + c.nitroBuzz * nz * bx + c.impactShake * s.impact * ix;
-                float py = c.speedShake * sp * wy + c.nitroBuzz * nz * by + c.impactShake * s.impact * iy;
-                float rx = (c.speedShakeRot * sp * wy + c.nitroBuzzRot * nz * by + c.impactShakeRot * s.impact * iy) * kDeg;
-                float ry = (c.speedShakeRot * sp * wx + c.nitroBuzzRot * nz * bx + c.impactShakeRot * s.impact * ix) * kDeg;
+                // 1.1.0-dev.5: the landing's jolt (mostly up and down, a quick bounce), the road's bumps (fast, small)
+                float lj = s.land, rd = s.rough;
+                float jy = sinf(t * tw * 6.0f + 0.5f), jx = sinf(t * tw * 8.5f + 2.0f);
+                float px = c.speedShake * sp * wx + c.nitroBuzz * nz * bx + c.impactShake * s.impact * ix + c.impactShake * lj * 0.35f * jx + c.roadShake * rd * (0.5f * wx + 0.5f * bx);
+                float py = c.speedShake * sp * wy + c.nitroBuzz * nz * by + c.impactShake * s.impact * iy + c.impactShake * lj * jy + c.roadShake * rd * 1.5f * (0.4f * wy + 0.6f * by);
+                float rx = (c.speedShakeRot * sp * wy + c.nitroBuzzRot * nz * by + c.impactShakeRot * s.impact * iy + c.impactShakeRot * lj * 0.6f * jy) * kDeg;
+                float ry = (c.speedShakeRot * sp * wx + c.nitroBuzzRot * nz * bx + c.impactShakeRot * s.impact * ix + c.impactShakeRot * lj * 0.25f * jx) * kDeg;
                 if (px != 0.0f || py != 0.0f || rx != 0.0f || ry != 0.0f) {
                     V3 dl = look - eye;
                     float ln = Len(dl);
@@ -3544,7 +3885,7 @@ BOOL WINAPI DllMain(HINSTANCE inst, DWORD reason, LPVOID)
     LoadConfig();
     g_st.lastTime = Now();
     Heading_Reset();
-    Log("DroneCam 1.0.0 loaded into %s", exe);
+    Log("DroneCam 1.1.0 loaded into %s", exe);
 
     HANDLE h = CreateThread(NULL, 0, InitThread, NULL, 0, NULL);
     if (h) CloseHandle(h);

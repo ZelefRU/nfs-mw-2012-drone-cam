@@ -2,6 +2,14 @@
 
 Newest first.
 
+- 1.1.0 (2026-12-07): the photo mode: the free camera stops time at once (G lets it run, the game's speed in the menu),
+  E D S F / R / A to move, the wheel for the speed, Ctrl+E / D zoom, Ctrl+S / F roll, it can follow the car and glide;
+  with NewLook 2.2.0-dev.514 or newer: depth of field, the motion blur of a tracking camera, the HUD hidden, a panel,
+  settings in the PHOTO group. The world loads around the free camera (FreeCamStream) and its mouse turning is even
+  under FPS Unlock (FreeCamMouseEven). Jumps: the drone lags a take-off and drops after a landing, with room to move
+  (JumpVertRoom), a landing jolt, a wider view in the air, a tremble over bumps. NFS13Fix's faster simulation (240 Hz)
+  found and used (the drift camera was too weak with it). NewLook's lamp editor holds the free camera while a name is
+  typed. Needs NewLook 2.2.0-dev.514 or newer for the menu and the effects.
 - 1.0.0 (2026-11-04): the first public release. The crash scene (CrashMode, CrashCutscenes) is off by default: it still
   has bugs. The diagnostics (camera / pursuit probes, crash telemetry, car-id dumps) are off by default; the research
   dump of the game's code is not in released builds at all. An older `DroneCam.ini` is upgraded (ConfigVersion 42).
