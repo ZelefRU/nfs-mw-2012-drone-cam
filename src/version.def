@@ -20,3 +20,5 @@ EXPORTS
     DroneCam_GetState
     DroneCam_GetTrail
     DroneCam_GetPhoto
+    DroneCam_GetCrashPhoto
+    DroneCam_GetEdgeFlash

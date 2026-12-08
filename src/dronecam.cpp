@@ -38,6 +38,11 @@ struct Config {
     int   researchDump, carIdProbe, trafficKey, trafficOffAtStart;
     int   crashMode, crashTestKey, crashModeKey, crashHook, crashTelemetry, crashBlockInput;
     float crashHold, crashBrake, crashApproach, crashReturn, crashTurnRate, crashTurnAccel, crashArc, crashViewDist, crashViewHeight, crashFov;
+    float cpSlowIn, cpScale, cpShotMin, cpShotMax, cpLast, cpOut, cpEase, cpFlash, cpLook, cpHoldMax, cpSkip; int cpShots, cpHideHud;
+    int finOn, finHideHud; float finSlowIn, finScale, finPass, finWide, finOut, finFlash, finLook;   // 1.1.1-dev.7: the race's finish scene
+    int nmOn; float nmFov, nmTime, nmFlash, nmOncoming, nmShift, nmRoll, nmIn, nmHold, nmOut, nmSoft;   // 1.1.1-dev.7: a near miss
+    int idleBlock, idleHideHud;   // 1.1.1-dev.7: the game's idle scene kept away with our idle camera off; its screen left out
+    int bbOn, bbPhysics; float bbSlowIn, bbScale, bbEase, bbHold, bbOut, bbFovTime, bbFov, bbBack, bbUp, bbRoll, bbShake, bbFlash, bbLook, bbMinSpeed, bbMinDrop, bbCooldown;   // 1.1.1-dev.4: the billboard smash   // 1.1.1-dev.1: the photo replay
     float crashMinDist, crashMaxDist, crashZoomStart, crashZoomInFrac, crashZoomHoldFrac, crashLookDelay, crashAimSmooth, crashBank;
     int   cameraProbe, crashCutscenes, pursuitProbe, copScene, nitroFx, nitroDolly;
     float nitroDollyFov, nitroDollyIn, nitroDollyOut, nitroPunchPower, nitroPunchIn, nitroPunchDelay, nitroCurve;
@@ -137,7 +142,7 @@ static const char kDefaultIni[] =
     "CopAim=0.8              ; where it looks: 0 = the car, 1 = the cop (between: both in the picture)\n"
     "CopCooldown=30          ; s before the scene can play again\n"
     "CrashBlockInput=1       ; take the car's controls away while the drone shows the crash (like the game's camera)\n"
-    "CrashMode=0             ; 1 = the drone crash scene replaces the game's crash camera (experimental: still has bugs)\n"
+    "CrashMode=2             ; 0 = the game's crash camera, 1 = the drone crash scene instead of the game's crash (experimental), 2 = a slow-motion photo replay over the game's own crash (its reset in races stays)\n"
     "                        ; 0 = game crash camera as usual (the mod only logs the game's crash decisions)\n"
     "CrashTestKey=0x71       ; F2, play the drone crash scene now (for tuning)\n"
     "CrashModeKey=0x73       ; F4, switch CrashMode 0 / 1 in game (saved here)\n"
@@ -608,6 +613,66 @@ static void LoadConfig()
     c.trafficKey = IniI(S, "TrafficKey", VK_F3);
     c.trafficOffAtStart = IniI(S, "TrafficOffAtStart", 0);
     c.crashMode = IniI(S, "CrashMode", 0);
+    // 1.1.1-dev.1: CrashMode 2, the photo replay over the game's own crash (its reset in races stays)
+    c.cpSlowIn = Clamp(IniF(S, "CrashPhotoSlowIn", 0.3f), 0.0f, 2.0f);      // s, time slows down to CrashPhotoScale
+    c.cpScale = Clamp(IniF(S, "CrashPhotoScale", 0.1f), 0.01f, 1.0f);
+    c.cpShots = (int)Clamp((float)IniI(S, "CrashPhotoShots", 3), 0.0f, 8.0f);
+    c.cpShotMin = Clamp(IniF(S, "CrashPhotoShotMin", 0.31f), 0.05f, 3.0f);  // s each shot (random between)
+    c.cpShotMax = Clamp(IniF(S, "CrashPhotoShotMax", 0.35f), 0.05f, 3.0f);
+    c.cpLast = Clamp(IniF(S, "CrashPhotoLast", 0.5f), 0.0f, 5.0f);          // s, the last, longer shot
+    c.cpOut = Clamp(IniF(S, "CrashPhotoOut", 0.7f), 0.0f, 5.0f);            // s, time speeds up back to 1 (ease-in)
+    c.cpEase = Clamp(IniF(S, "CrashPhotoEase", 2.0f), 1.0f, 5.0f);          // the ease-in's power (1 straight, 2 quadratic, 3 cubic)
+    c.cpFlash = Clamp(IniF(S, "CrashPhotoFlash", 0.8f), 0.0f, 1.0f);        // the white flash at each shot (with NewLook)
+    c.cpLook = Clamp(IniF(S, "CrashPhotoLook", 0.6f), 0.0f, 1.0f);          // the photo look: colour gone, contrast, dark edges (with NewLook)
+    c.cpSkip = Clamp(IniF(S, "CrashPhotoSkip", 1.0f), 0.0f, 10.0f);         // after the replay: the rest of the game's crash at this speed under the last shot (<= 1: the game's crash camera for the rest; 1.1.1-dev.3: 1, x6 threw the game's camera 65-71 m off the car)
+    c.cpHideHud = IniI(S, "CrashPhotoHideHud", 1);
+    // 1.1.1-dev.4: a billboard smashed in the air (seen as a sudden loss of speed in flight): time slows (ease-in), the
+    // camera eases back and up a little still on the car, the view widens, then all back quickly
+    c.bbOn = IniI(S, "BillboardScene", 1);
+    // 1.1.1-dev.7: the finish: time down, a shot from the line as the car goes by, then a wide one pulled back and up
+    // while the time comes back; then the game's own finish (its results)
+    c.finOn = IniI(S, "FinishScene", 1);
+    c.finHideHud = IniI(S, "FinishHideHud", 1);   // the game's finish screen left out while ours runs (NewLook)
+    c.finSlowIn = Clamp(IniF(S, "FinishSlowIn", 0.3f), 0.05f, 2.0f);
+    c.finScale = Clamp(IniF(S, "FinishScale", 0.3f), 0.05f, 1.0f);
+    c.finPass = Clamp(IniF(S, "FinishPass", 1.2f), 0.2f, 5.0f);   // s (real) the shot from the line
+    c.finWide = Clamp(IniF(S, "FinishWide", 0.8f), 0.2f, 5.0f);   // s the wide shot before the time comes back
+    c.finOut = Clamp(IniF(S, "FinishOut", 0.9f), 0.05f, 3.0f);    // s the time back (on the wide shot, still pulling away)
+    c.finFlash = Clamp(IniF(S, "FinishFlash", 0.5f), 0.0f, 1.0f);
+    c.finLook = Clamp(IniF(S, "FinishLook", 0.35f), 0.0f, 1.0f);
+    // 1.1.1-dev.7: a near miss (the game's count of them: the nitrous block +0x9C, oncoming +0xB4): a quick punch in
+    // (the view narrower) and a flash at the frame's edges
+    c.nmOn = IniI(S, "NearMiss", 1);
+    c.nmFov = Clamp(IniF(S, "NearMissFov", -4.0f), -20.0f, 20.0f);
+    c.nmTime = Clamp(IniF(S, "NearMissTime", 0.3f), 0.08f, 1.5f);   // (1.1.1-dev.9: s to the push's peak; it settles in ~5x that)
+    c.nmFlash = Clamp(IniF(S, "NearMissFlash", 0.0f), 0.0f, 1.0f);   // (1.1.1-dev.8: off: the user: it distracts)
+    c.nmIn = Clamp(IniF(S, "NearMissIn", 0.35f), 0.05f, 2.0f);     // 1.1.1-dev.10: s the swing out (eased: no start jolt)
+    c.nmHold = Clamp(IniF(S, "NearMissHold", 0.1f), 0.0f, 2.0f);   // s held
+    c.nmOut = Clamp(IniF(S, "NearMissOut", 0.8f), 0.05f, 3.0f);    // s back (eased)
+    c.nmSoft = Clamp(IniF(S, "NearMissSoft", 0.08f), 0.0f, 0.5f);  // s extra smoothing of the sum
+    c.nmShift = Clamp(IniF(S, "NearMissShift", 0.4f), 0.0f, 3.0f);   // m the camera dodges away from the passed car
+    c.nmRoll = Clamp(IniF(S, "NearMissRoll", 3.0f), -15.0f, 15.0f);  // deg it leans (minus: the other way)
+    c.nmOncoming = Clamp(IniF(S, "NearMissOncoming", 1.5f), 0.0f, 3.0f);
+    c.idleBlock = IniI(S, "IdleBlockGame", 1);
+    c.idleHideHud = IniI(S, "IdleHideHud", 1);
+    c.bbPhysics = IniI(S, "BillboardPhysics", 0);   // 1.1.1-dev.5: also the guess by the speed lost in flight (off: it missed real smashes, ~2 m/s at 36 m/s)
+    c.bbSlowIn = Clamp(IniF(S, "BillboardSlowIn", 0.4f), 0.05f, 2.0f);     // s, time down to BillboardScale (slower toward the end)
+    c.bbScale = Clamp(IniF(S, "BillboardScale", 0.4f), 0.05f, 1.0f);
+    c.bbEase = Clamp(IniF(S, "BillboardEase", 2.0f), 1.0f, 5.0f);          // the slow-down's curve (1 even, 2+ stronger at the end)
+    c.bbHold = Clamp(IniF(S, "BillboardHold", 0.2f), 0.0f, 3.0f);          // s held slow after it
+    c.bbOut = Clamp(IniF(S, "BillboardOut", 0.2f), 0.05f, 2.0f);           // s back to normal (smooth)
+    c.bbFovTime = Clamp(IniF(S, "BillboardFovTime", 0.6f), 0.05f, 3.0f);   // s the view widens and the camera eases off
+    c.bbFov = Clamp(IniF(S, "BillboardFov", 8.0f), -20.0f, 30.0f);         // deg wider
+    c.bbBack = Clamp(IniF(S, "BillboardBack", 1.0f), -3.0f, 6.0f);         // m back
+    c.bbUp = Clamp(IniF(S, "BillboardUp", 0.5f), -2.0f, 4.0f);             // m up
+    c.bbRoll = Clamp(IniF(S, "BillboardRoll", 2.5f), 0.0f, 15.0f);         // deg tilt (sides alternate)
+    c.bbShake = Clamp(IniF(S, "BillboardShake", 0.4f), 0.0f, 2.0f);        // the hit's jolt (as a landing's)
+    c.bbFlash = Clamp(IniF(S, "BillboardFlash", 0.25f), 0.0f, 1.0f);       // a short white flash at the hit (with NewLook)
+    c.bbLook = Clamp(IniF(S, "BillboardLook", 0.25f), 0.0f, 1.0f);         // the photo look while slow (with NewLook)
+    c.bbMinSpeed = Clamp(IniF(S, "BillboardMinSpeed", 15.0f), 3.0f, 80.0f);   // m/s at least
+    c.bbMinDrop = Clamp(IniF(S, "BillboardMinDrop", 2.5f), 0.5f, 20.0f);      // m/s lost in flight at least (and 7 % of the speed)
+    c.bbCooldown = Clamp(IniF(S, "BillboardCooldown", 3.0f), 0.0f, 60.0f);                           // 1.1.1-dev.3: NewLook leaves out the game's crash frame ("CRASH" text, bars) while the crash lasts (DroneCam_GetCrashPhoto)
+    c.cpHoldMax = Clamp(IniF(S, "CrashPhotoHoldMax", 3.0f), 0.0f, 30.0f);   // s, the most the rest is hurried (then the game's camera)
     c.crashMinDist = Clamp(IniF(S, "CrashMinDist", 4.0f), 1.5f, 15.0f);
     c.crashTestKey = IniI(S, "CrashTestKey", VK_F2);
     c.crashModeKey = IniI(S, "CrashModeKey", VK_F4);
@@ -1208,6 +1273,7 @@ static volatile DWORD g_dmgPendingTick;   // a player damage "yes" we stopped; t
 static void* volatile g_dmgPendingCar;
 static volatile DWORD g_hitTick;   // 0.41: the last damage "yes" (any car: with our own speed gone at once, it was us): the impact shake needs one
 
+static int g_crashCamFound;
 // Called when the gameplay camera disappears: was it the crash camera, and for whom?
 static void CrashCameraStarted()
 {
@@ -1242,6 +1308,7 @@ static void CrashCameraStarted()
         }
         if (++g_crashCand[slot].count >= 2) LearnPlayerCrashObject(d.self, d.caller);
     }
+    g_crashCamFound = found;   // (1.1.1-dev.1: the photo replay's evidence: crash answers right before the camera went off)
     if (found) {  // each answer counts once
         for (int i = 0; i < 64; ++i) if (now - g_dec[i].tick <= 200) g_dec[i].self = 0;
     }
@@ -1517,8 +1584,8 @@ extern "C" int __cdecl OnCameraMsg21(unsigned long* msg)
     }
     // 0.42: the game's idle scene (~60 s without input it sends data 0x15 with the car standing): dropped, our idle
     // camera films instead (seen in the log: 00000015 00000000 00000000 19C2A838 every time the idle scene began)
-    if (g_cfg.idleCam && m[0] == 0x15 && g_playerSpeed < 1.0f) {
-        skip = 1; why = " -> dropped (the game's idle scene; DroneCam's idle camera instead)";
+    if ((g_cfg.idleCam || g_cfg.idleBlock) && m[0] == 0x15 && g_playerSpeed < 1.0f) {
+        skip = 1; why = g_cfg.idleCam ? " -> dropped (the game's idle scene; DroneCam's idle camera instead)" : " -> dropped (the game's idle scene: IdleBlockGame)";
         g_gameIdleTick = now ? now : 1;
     }
     Log("cammsg: speed %.1f m/s, lost %.1f m/s, crash answer %lu ms ago", g_speedPeak, g_speedDrop, now - g_playerCrashTick);
@@ -1817,6 +1884,7 @@ struct State {
     float vroom, vdMin, vdMax; bool vdLog;   // 1.1.0-dev.6: the jump's vertical room (0..1), its travel (for the log)   // 1.1.0-dev.5: the landing's jolt (its own: no flash), the car's slow vertical acceleration, the road's bumps
     bool impactLatched;
     double idleLast, idleStart; PadGamepad idlePad; float idleW; bool idleOn, idleKept, idleGameOff, idlePrevRaw;
+    V3 idleTOff, idleCarLast; bool idleHaveOff, idleHaveCar;   // (1.1.1-dev.8: the car's own place while idle)
     WORD lastPadButtons;
     double nextPadLog;
     float ay, airTime, jump, jumpVy, jumpTime, handbrakeTimer;
@@ -2431,6 +2499,68 @@ static bool PlayerCarFrame(V3& pos, V3& right, V3& up, V3& fwd)
 struct CopScene { bool pending, active, touched; DWORD car; float t, origScale; DWORD scaleAt; V3 pos; double nextOk;
                   float aimYaw, aimPitch; };
 static CopScene g_cop;
+// 1.1.1-dev.4: the billboard scene
+struct BbScene { bool active, touched; float t, origScale, w0; DWORD scaleAt; double nextOk, climbAt, saidAt; int side; float flash, w, cur; };
+static BbScene g_bb;
+struct BbFx { float flash, desat, con, vig; };
+static BbFx g_bbFx;
+// 1.1.1-dev.5: the game's own count of billboards smashed. CollectablesManager = [[0x1177868] + 0x14E40] (found via the
+// is-it-hit check 0x6FD0A0's callers); per collectable type a bit set of the ones hit at +0x420 + type * 0x94 (0x90
+// bytes; 0x718C30 counts them, the stat TotalBillboardsHitAllPacks 0x719C10 sums types 3, 7, 10, 16, 19: the game and
+// its packs). A new billboard: the count one up. (Smashing one found before does not count: the game's own rule.)
+static int BbCount()
+{
+    DWORD g = 0, m = 0, n = 0;
+    if (!SafeRead((void*)0x1177868, &g, 4) || !g || !SafeRead((void*)(g + 0x14E40), &m, 4) || !m) return -1;
+    if (!SafeRead((void*)(m + 0x10D8), &n, 4) || n > 64) return -1;
+    static const int kT[] = { 3, 7, 10, 16, 19 };
+    int total = 0;
+    for (int k = 0; k < 5; ++k) {
+        if ((DWORD)kT[k] >= n) continue;
+        DWORD bits[36];
+        if (!SafeRead((void*)(m + 0x420 + kT[k] * 0x94), bits, sizeof(bits))) return -1;
+        for (int i = 0; i < 36; ++i) { DWORD v = bits[i]; while (v) { v &= v - 1; ++total; } }
+    }
+    return total;
+}
+// 1.1.1-dev.6: every billboard, smashed before or not: the car's path crosses one's board. Its boxes from the game's
+// TriggerData (HAWAII/TRIGGERS.BNDL, type 50, all 10.5 x 5.5 x 2 m), written by _DroneCam/tools/billboards_gen.py
+#include "billboards.inc"
+static int BbCrossed(V3 a, V3 b)   // the billboard whose board the move a -> b went through (-1: none)
+{
+    const int n = (int)(sizeof(kBillboards) / sizeof(kBillboards[0]));
+    for (int i = 0; i < n; ++i) {
+        const BbBox& q = kBillboards[i];
+        V3 c = { q.x, q.y, q.z }, X = { q.ax, 0.0f, q.az }, Z = { -q.az, 0.0f, q.ax };
+        V3 da = a - c, db = b - c;
+        if (fabsf(da.x) > 60.0f || fabsf(da.z) > 60.0f) continue;
+        float za = Dot(da, Z), zb = Dot(db, Z);
+        if ((za > 0.0f) == (zb > 0.0f) || za == zb) continue;
+        float u = za / (za - zb);
+        V3 p = da + (db - da) * u;
+        if (fabsf(Dot(p, X)) < q.sx * 0.5f + 1.5f && fabsf(p.y) < q.sy * 0.5f + 1.5f) return i;
+    }
+    return -1;
+}
+static int BbNearest(V3 a, float* dist)
+{
+    const int n = (int)(sizeof(kBillboards) / sizeof(kBillboards[0]));
+    int best = -1; float bd = 1e9f;
+    for (int i = 0; i < n; ++i) { V3 c = { kBillboards[i].x, kBillboards[i].y, kBillboards[i].z }; float d = Len(c - a); if (d < bd) { bd = d; best = i; } }
+    *dist = bd;
+    return best;
+}
+static void BbRestore(const char* why)
+{
+    if (g_bb.scaleAt) {
+        float one = g_bb.origScale;
+        __try { *(float*)g_bb.scaleAt = one; } __except (EXCEPTION_EXECUTE_HANDLER) {}
+        g_bb.scaleAt = 0;
+    }
+    if (g_bb.active) Log("billboard: %s", why);
+    g_bb.active = false;
+    g_bbFx.flash = g_bbFx.desat = g_bbFx.con = g_bbFx.vig = 0.0f;
+}
 static DWORD ClockScaleAddr()
 {
     // 0.32: the game's own speed: [[0x10EDAD0] + 8] + 0x1531C (1.0, set once at 0x6AB032). Every frame 0x476647 copies
@@ -2464,14 +2594,55 @@ static void Photo_RestoreScale()
 {
     if (g_scaleWrote >= 0.0f) { Photo_WriteScale(1.0f); g_scaleWrote = -1.0f; }
 }
+// 1.1.1-dev.12: stopped time at 0 (FreeCamFreeze 0): the game at exactly 0 updates the camera in jerks (it draws no
+// new picture); so 0.0001 while the camera is moved, 0 once nothing is touched for 0.7 s (NewLook's photo average
+// settles cleanest at 0). Watched from Photo_Watch (at 0 the camera's own update may not come): keys, mouse, pad
+static volatile bool g_idleZero;
+static DWORD g_moveTick;
+static bool AnyInput()
+{
+    for (int vk = 1; vk < 255; ++vk) {
+        if (vk == VK_CAPITAL || vk == VK_NUMLOCK || vk == VK_SCROLL) continue;
+        if (GetAsyncKeyState(vk) & 0x8000) return true;
+    }
+    static POINT last; POINT cp;
+    if (GetCursorPos(&cp)) {
+        bool moved = cp.x != last.x || cp.y != last.y;
+        last = cp;
+        if (moved) return true;
+    }
+    if (g_xinput) {
+        for (DWORD i = 0; i < 4; ++i) {
+            PadState st;
+            if (g_xinput(i, &st) != ERROR_SUCCESS) continue;
+            const PadGamepad& p = st.pad;
+            if (p.buttons || p.lt > 30 || p.rt > 30 || abs(p.lx) > 8000 || abs(p.ly) > 8000 || abs(p.rx) > 8000 || abs(p.ry) > 8000) return true;
+        }
+    }
+    return false;
+}
 static DWORD WINAPI Photo_Watch(void*)
 {
     // the camera's updates stop (a menu, a load; or the game's speed 0 stops them): the game's speed back to normal
     // so nothing stays frozen; if a freeze itself stopped them, freezes write a speed just above 0 from then on
+    int n = 0;
     for (;;) {
-        Sleep(100);
+        Sleep(20);   // (1.1.1-dev.12: 100 ms; quicker for the input; the old checks below every 100 ms still)
+        DWORD now = GetTickCount();
+        bool autoZero = g_free.active && g_free.frozen && g_cfg.freeCamFreeze <= 0.0f && g_scaleWrote >= 0.0f;
+        if (autoZero) {
+            if (GameIsForeground() && AnyInput()) g_moveTick = now;
+            bool zero = now - g_moveTick > 700;
+            if (zero != g_idleZero) {
+                // (a menu while at 0.0001: the camera stops, the old check below puts the speed back as before)
+                if (zero && now - g_camTick > 400) zero = false;
+                if (zero != g_idleZero) { g_idleZero = zero; Photo_WriteScale(zero ? 0.0f : 1e-4f); }
+            }
+            if (g_idleZero) continue;   // (at 0 the camera's stop is ours, not a menu's)
+        } else g_idleZero = false;
+        if (++n % 5) continue;
         if (g_scaleWrote < 0.0f || GetTickCount() - g_camTick < 400) continue;
-        if (g_scaleWrote == 0.0f && g_freezeMin == 0.0f) {
+        if (g_scaleWrote == 0.0f && g_freezeMin == 0.0f && g_cfg.freeCamFreeze > 0.0f) {
             g_freezeMin = 1e-4f;
             Photo_WriteScale(g_freezeMin);
             Log("photo: the game's speed 0 stopped the camera: freezing at %g instead", g_freezeMin);
@@ -2491,6 +2662,7 @@ static void Photo_Time(bool fg)
     }
     f.timeScale = g_cfg.freeCamTime;
     float want = f.frozen ? (g_freezeMin > 0.0f ? g_freezeMin : g_cfg.freeCamFreeze) : f.timeScale;
+    if (f.frozen && g_cfg.freeCamFreeze <= 0.0f) want = g_idleZero ? 0.0f : 1e-4f;   // (1.1.1-dev.12: 0 when idle, Photo_Watch)
     if (want != 1.0f || g_scaleWrote >= 0.0f) {
         if (want == 1.0f) Photo_RestoreScale();
         else Photo_WriteScale(want);   // (every update: the game may set its own again)
@@ -2566,6 +2738,398 @@ static float SimRate(float iniStep)
     return rate;
 }
 
+// ---------------------------------------------------------------- 1.1.1-dev.1: the crash photo replay (CrashMode 2)
+// The game's crash goes on as it is (its crash camera, its reset: in a race the car is put back near the others); only
+// what is shown is ours. When the gameplay camera goes off right after a crash of our car, the camera's active bit is
+// kept on (as the free camera does against the idle scene), so the game draws our camera over its crash camera:
+// time slows down (CrashPhotoSlowIn s, smooth) to CrashPhotoScale, CrashPhotoShots photo shots of the car from other
+// sides (CrashPhotoShotMin..Max s each, a white flash at each cut), one longer last shot (CrashPhotoLast), then time
+// speeds up back to 1 over CrashPhotoOut s, ease-in (slow at first, faster to the end). Times are real seconds.
+// After it, our camera stays on until the game's crash is over (CrashPhotoKeepDrone): the car is followed from where
+// the game puts it.
+struct CrashPhoto {
+    bool on, hold, gotCar, verify, haveLast; float t, holdT; int shot, nShots, last; float shotEnd[10]; int pausedFor;
+    V3 cam, camVel, car, carFwd, aim, lastCar; float fov, roll, flash; float scale, peak, minSpd;
+    unsigned seed; int prevSide; bool prevActive;
+    int kind;   // (1.1.1-dev.7: 0 the crash replay, 1 the finish scene)
+    float slowIn, scaleLo, out, ease, flashK, lookK, carSpeed; bool follow; V3 off, offVel;   // (the scene's own timing; the wide shot rides with the car)
+};
+static CrashPhoto g_cp;
+static bool g_cpTail;   // (1.1.1-dev.3: our replay over, the game's crash camera still on)
+static bool g_idleShown, g_idleBlocked;   // (1.1.1-dev.7: our idle shots on / the game's idle scene kept away)
+static float g_nmEdge;   // (1.1.1-dev.7: a near miss's flash at the edges, for NewLook)
+// 1.1.1-dev.3: NewLook: 1 = the game's crash overlay (its frame, the "CRASH" text) to be left out now
+extern "C" __declspec(dllexport) int __stdcall DroneCam_GetCrashPhoto()
+{
+    if (GetTickCount() - g_camTick >= 300) return 0;
+    if (g_cp.on && g_cp.kind == 1) return g_cfg.finHideHud ? 1 : 0;   // (1.1.1-dev.7: the finish scene)
+    if (g_cfg.idleHideHud && (g_idleShown || g_idleBlocked)) return 1;   // (1.1.1-dev.7: the idle camera / the game's idle scene kept away)
+    return g_cfg.cpHideHud && g_cfg.crashMode == 2 && (g_cp.on || g_cp.hold || g_cpTail) ? 1 : 0;
+}
+struct CpFx { float flash, desat, con, vig; };
+static CpFx g_cpFx;
+static float CpRand() { g_cp.seed = g_cp.seed * 1664525u + 1013904223u; return (float)((g_cp.seed >> 8) & 0xFFFF) / 65535.0f; }
+static float Smooth01(float x) { x = Clamp(x, 0.0f, 1.0f); return x * x * (3.0f - 2.0f * x); }
+
+// the car now: its place and its flat heading (a tumbling car: still a sensible frame)
+static bool Cp_Car(V3 T, V3 camF, V3& pos, V3& fwd)
+{
+    V3 r, u, f, p;
+    if (PlayerCarFrame(p, r, u, f)) { pos = p + V3{ 0.0f, 0.5f, 0.0f }; fwd = f; }
+    else if (Finite(T)) { pos = T; fwd = camF; }
+    else return false;
+    fwd.y = 0.0f;
+    if (Len(fwd) < 0.1f) fwd = V3{ 0.0f, 0.0f, 1.0f };
+    fwd = Norm(fwd);
+    return true;
+}
+// a new shot: a side of the car (yaw from its nose), distance, height above it, field of view
+// (1.1.1-dev.2: the user: too close, wider: distances x1.5..2, fov 48..68)
+static void Cp_NewShot(bool last)
+{
+    static const float kShots[][4] = {   // yaw deg (0 = in front), m away, m up, fov deg
+        { 35.0f, 6.5f, 0.4f, 58.0f }, { 95.0f, 7.5f, 1.2f, 52.0f }, { 150.0f, 8.0f, 3.0f, 58.0f }, { 25.0f, 4.5f, 6.5f, 65.0f },
+        { 160.0f, 6.5f, 0.35f, 60.0f }, { 60.0f, 5.5f, 0.8f, 68.0f }, { 120.0f, 9.0f, 1.8f, 50.0f }, { 0.0f, 8.0f, 0.9f, 54.0f },
+    };
+    const int n = (int)(sizeof(kShots) / sizeof(kShots[0]));
+    int k;
+    if (last) k = -1;
+    else { do { k = (int)(CpRand() * n) % n; } while (k == g_cp.last); g_cp.last = k; }
+    float yaw, dist, up, fov;
+    if (k < 0) { yaw = 70.0f; dist = 9.0f; up = 0.7f; fov = 50.0f; }   // the last: wide and low
+    else { yaw = kShots[k][0]; dist = kShots[k][1]; up = kShots[k][2]; fov = kShots[k][3]; }
+    int side = g_cp.prevSide > 0 ? -1 : 1;   // sides take turns
+    if (CpRand() < 0.25f) side = -side;
+    g_cp.prevSide = side;
+    yaw *= (float)side;
+    yaw += (CpRand() - 0.5f) * 20.0f;
+    dist *= 0.9f + CpRand() * 0.2f;
+    float a = yaw * kDeg;
+    V3 f = g_cp.carFwd, rgt = Norm(Cross(V3{ 0.0f, 1.0f, 0.0f }, f));
+    V3 dir = f * cosf(a) + rgt * sinf(a);
+    g_cp.cam = g_cp.car + dir * dist + V3{ 0.0f, up, 0.0f };
+    V3 toCar = g_cp.car - g_cp.cam;
+    g_cp.camVel = Norm(toCar) * (dist * 0.04f);   // (a slow push in, m per real s; the field of view stays)
+    g_cp.fov = fov;
+    g_cp.roll = (CpRand() - 0.5f) * (last ? 4.0f : 8.0f);
+    g_cp.aim = g_cp.car;
+    g_cp.flash = 1.0f;
+}
+static void Cp_Start(V3 T, V3 F, const char* why, bool verify)
+{
+    const Config& c = g_cfg;
+    unsigned seed = g_cp.seed; int prevSide = g_cp.prevSide; bool prevActive = g_cp.prevActive;
+    memset(&g_cp, 0, sizeof(g_cp));
+    g_cp.seed = seed; g_cp.prevSide = prevSide; g_cp.prevActive = prevActive;
+    g_cp.on = true;
+    g_cp.verify = verify; g_cp.peak = g_speedPeak; g_cp.minSpd = 1e9f;
+    g_cp.seed ^= GetTickCount() * 2654435761u;
+    g_cp.nShots = c.cpShots;
+    float e = c.cpSlowIn;
+    for (int i = 0; i < g_cp.nShots; ++i) { e += c.cpShotMin + (c.cpShotMax - c.cpShotMin) * CpRand(); g_cp.shotEnd[i] = e; }
+    g_cp.shotEnd[g_cp.nShots] = e + c.cpLast;
+    g_cp.shot = -1;   // (-1: the slow-down, seen from where our camera was)
+    g_cp.last = -1;
+    g_cp.scale = 1.0f;
+    g_cp.gotCar = Cp_Car(T, F, g_cp.car, g_cp.carFwd);
+    g_cp.cam = g_st.haveLastEye ? g_st.lastEye : g_cp.car - g_cp.carFwd * 6.0f + V3{ 0.0f, 1.5f, 0.0f };
+    g_cp.camVel = g_st.haveLastEye && Finite(g_st.lastEyeVel) ? g_st.lastEyeVel : V3{ 0, 0, 0 };
+    g_cp.aim = g_st.haveLastEye ? g_st.lastLook : g_cp.car;
+    g_cp.fov = g_st.origFov > 1.0f && g_st.origFov < 170.0f ? g_st.origFov : 60.0f;
+    g_cp.slowIn = c.cpSlowIn; g_cp.scaleLo = c.cpScale; g_cp.out = c.cpOut; g_cp.ease = c.cpEase; g_cp.flashK = c.cpFlash; g_cp.lookK = c.cpLook;
+    Log("crash photo: start (%s), %d shots, %.2f s to the last, %.2f s in all", why, g_cp.nShots, g_cp.shotEnd[g_cp.nShots],
+        g_cp.shotEnd[g_cp.nShots] + c.cpOut);
+}
+static void Cp_End(const char* why)
+{
+    if (!g_cp.on && !g_cp.hold) return;
+    bool was = g_cp.on;
+    g_cp.on = false; g_cp.hold = false;
+    Photo_RestoreScale();
+    g_cpFx.flash = g_cpFx.desat = g_cpFx.con = g_cpFx.vig = 0.0f;
+    ResetMotion();
+    Log("crash photo: %s %s", was ? "end" : "skip end", why);
+}
+// 1.1.1-dev.7: the finish scene's shots: 0 from beside the road ahead, the car going by; 1 (the last) wide, behind and
+// above, riding with the car and pulling away while the time comes back
+static void Fin_NewShot(int k)
+{
+    CrashPhoto& p = g_cp;
+    V3 f = p.carFwd, rgt = Norm(Cross(V3{ 0.0f, 1.0f, 0.0f }, f));
+    int side = (CpRand() < 0.5f) ? -1 : 1;
+    p.follow = false; p.camVel = V3{ 0, 0, 0 };
+    if (k == 0) {
+        // where the slowed car is half-way through the shot, 3.5 m to its side, low: it comes at us and goes by
+        float lead = Clamp(p.carSpeed * g_cfg.finScale * g_cfg.finPass * 0.55f, 4.0f, 45.0f);
+        p.cam = p.car + f * lead + rgt * (3.6f * (float)side) + V3{ 0.0f, -0.1f, 0.0f };
+        p.fov = 48.0f;
+        p.roll = (float)side * 3.0f;
+    } else {
+        p.follow = true;
+        p.off = f * -7.5f + rgt * (2.5f * (float)side) + V3{ 0.0f, 2.2f, 0.0f };
+        p.offVel = f * -5.0f + V3{ 0.0f, 3.0f, 0.0f };   // (m per real s: back and up)
+        p.cam = p.car + p.off;
+        p.fov = 62.0f;
+        p.roll = -(float)side * 2.0f;
+    }
+    p.aim = p.car;
+    p.flash = 1.0f;
+}
+static void Fin_Start(V3 T, V3 F, float speed)
+{
+    const Config& c = g_cfg;
+    unsigned seed = g_cp.seed; int prevSide = g_cp.prevSide; bool prevActive = g_cp.prevActive;
+    memset(&g_cp, 0, sizeof(g_cp));
+    g_cp.seed = seed ^ (GetTickCount() * 2654435761u); g_cp.prevSide = prevSide; g_cp.prevActive = prevActive;
+    g_cp.on = true; g_cp.kind = 1;
+    g_cp.nShots = 1;
+    g_cp.shotEnd[0] = c.finSlowIn + c.finPass;
+    g_cp.shotEnd[1] = g_cp.shotEnd[0] + c.finWide;
+    g_cp.shot = -1; g_cp.last = -1; g_cp.scale = 1.0f;
+    g_cp.slowIn = c.finSlowIn; g_cp.scaleLo = c.finScale; g_cp.out = c.finOut; g_cp.ease = 2.0f; g_cp.flashK = c.finFlash; g_cp.lookK = c.finLook;
+    g_cp.carSpeed = speed;
+    g_cp.gotCar = Cp_Car(T, F, g_cp.car, g_cp.carFwd);
+    g_cp.cam = g_st.haveLastEye ? g_st.lastEye : g_cp.car - g_cp.carFwd * 6.0f + V3{ 0.0f, 1.5f, 0.0f };
+    g_cp.camVel = g_st.haveLastEye && Finite(g_st.lastEyeVel) ? g_st.lastEyeVel : V3{ 0, 0, 0 };
+    g_cp.aim = g_st.haveLastEye ? g_st.lastLook : g_cp.car;
+    g_cp.fov = g_st.origFov > 1.0f && g_st.origFov < 170.0f ? g_st.origFov : 60.0f;
+    Log("finish: scene start at %.1f m/s, %.2f s in all", speed, g_cp.shotEnd[1] + c.finOut);
+}
+// the player's race car: finished (1), racing / free roam (0), unknown (-1). Player + 0x5C8 / + 0x5CC: the finish time,
+// (0, 0x80000000) before it (HasFinishedRace 0x6B8060; set at 0x6D0CE0, cleared at 0x6D3500)
+static int PlayerFinished(DWORD* carOut)
+{
+    DWORD w = 0, rc = 0, car = 0, a = 0, b = 0;
+    int pidx = -1;
+    if (!SafeRead((void*)0x1177868, &w, 4) || !w || !SafeRead((void*)(w + 0x24F70 + 0x6C0), &rc, 4) || !rc) return -1;
+    if (!SafeRead((void*)(rc + 0xA6B4), &pidx, 4) || pidx < 0 || pidx >= 24) return -1;
+    if (!SafeRead((void*)(rc + 0xA5D0 + pidx * 4), &car, 4) || !car) return -1;
+    if (!SafeRead((void*)(car + 0x5C8), &a, 4) || !SafeRead((void*)(car + 0x5CC), &b, 4)) return -1;
+    if (carOut) *carOut = car;
+    return (a != 0 || b != 0x80000000u) ? 1 : 0;
+}
+static bool Cp_Paused()
+{
+    DWORD ck = 0, ck1 = 0; BYTE run = 1;
+    if (SafeRead((void*)0x10EDACC, &ck, 4) && ck && SafeRead((void*)(ck + 4), &ck1, 4) && ck1) SafeRead((void*)(ck1 + 0x38 + 0x1C), &run, 1);
+    return run == 0;
+}
+// the camera of the current shot (dt: real s)
+static void Cp_Cam(float* M, float* fov, V3 R, V3 U, V3 F, float dt)
+{
+    CrashPhoto& p = g_cp;
+    if (p.shot < 0) {   // (the slow-down: our camera coasts on in game time, slowed with it, and stops)
+        p.camVel = p.camVel * expf(-dt * p.scale / 0.25f);
+        p.cam = p.cam + p.camVel * (dt * p.scale);
+    } else if (p.follow) { p.off = p.off + p.offVel * dt; p.offVel = p.offVel * expf(-dt / 1.2f); p.cam = p.car + p.off; }
+    else if (!p.hold) p.cam = p.cam + p.camVel * dt;
+    float al = 1.0f - expf(-dt / (p.kind == 1 ? 0.04f : 0.06f));
+    p.aim = p.aim + (p.car - p.aim) * al;
+    V3 fw = p.aim - p.cam;
+    if (!(Len(fw) > 0.05f)) return;
+    fw = Norm(fw);
+    V3 up0 = { 0.0f, 1.0f, 0.0f };
+    V3 rt = Norm(Cross(up0, fw));
+    if (Dot(Cross(R, U), F) < 0.0f) rt = rt * -1.0f;   // (the game's handedness)
+    V3 up = Norm(Cross(fw, rt));
+    if (up.y < 0.0f) up = up * -1.0f;
+    float rc = cosf(p.roll * kDeg), rs = sinf(p.roll * kDeg);
+    V3 r2 = rt * rc + up * rs, u2 = up * rc - rt * rs;
+    if (Finite(p.cam) && Finite(fw) && Finite(r2) && Finite(u2)) { Store(M, r2); Store(M + 4, u2); Store(M + 8, fw); Store(M + 12, p.cam); }
+    if (p.fov > 1.0f && p.fov < 170.0f) *fov = p.fov;
+}
+// one camera update of the replay (dt: real s); 1 runs, 0 over, -1 called off (not a crash)
+static int Cp_Step(float* M, float* fov, V3 R, V3 U, V3 F, V3 T, float dt)
+{
+    const Config& c = g_cfg;
+    CrashPhoto& p = g_cp;
+    p.t += dt;
+    float tEnd = p.shotEnd[p.nShots], total = tEnd + p.out;
+    // the car
+    V3 carNow, fwdNow;
+    if (Cp_Car(T, F, carNow, fwdNow)) {
+        if (p.haveLast && dt > 0.0f && p.scale > 0.02f) {   // (its speed per game second: a wall crash is checked by it)
+            float v = Len(carNow - p.lastCar) / (dt * p.scale);
+            if (v < p.minSpd) p.minSpd = v;
+        }
+        p.lastCar = carNow; p.haveLast = true;
+        p.car = carNow; p.carFwd = fwdNow; p.gotCar = true;
+    }
+    if (p.verify && p.t >= 0.25f) {   // (1.1.1-dev.2: the camera went off at speed with no crash answer: a wall, or a race's end?)
+        p.verify = false;
+        if (!(p.minSpd < 0.6f * p.peak)) {
+            Log("crash photo: not a crash (the car kept %.1f of %.1f m/s): the game's camera", p.minSpd, p.peak);
+            Cp_End("(not a crash)");
+            return -1;
+        }
+        Log("crash photo: a crash (the car down to %.1f of %.1f m/s)", p.minSpd, p.peak);
+    }
+    if (p.t >= total) return 0;
+    // time: smooth down, held, ease-in back up
+    float s;
+    if (p.t < p.slowIn) s = 1.0f - (1.0f - p.scaleLo) * Smooth01(p.t / p.slowIn);
+    else if (p.t < tEnd) s = p.scaleLo;
+    else s = p.scaleLo + (1.0f - p.scaleLo) * (p.kind == 1 ? Smooth01((p.t - tEnd) / (p.out > 0.001f ? p.out : 0.001f))
+                                                           : powf(Clamp((p.t - tEnd) / (p.out > 0.001f ? p.out : 0.001f), 0.0f, 1.0f), p.ease));
+    p.scale = s;
+    Photo_WriteScale(s);
+    // the shots
+    int want = -1;
+    if (p.t >= p.slowIn) { want = 0; while (want < p.nShots && p.t >= p.shotEnd[want]) ++want; }   // (nShots = the last)
+    if (want != p.shot) {
+        p.shot = want;
+        if (p.kind == 1) Fin_NewShot(want); else Cp_NewShot(want >= p.nShots);
+        Log("%s: shot %d%s at %.2f s, time x%.2f", p.kind == 1 ? "finish" : "crash photo", want + 1, want >= p.nShots ? " (last)" : "", p.t, s);
+    }
+    // the look: a flash at each cut, the photo grade while slowed
+    p.flash *= expf(-dt / 0.12f);
+    float look = p.lookK * (p.t < tEnd ? Smooth01(p.t / 0.15f) : 1.0f - Smooth01((p.t - tEnd) / (p.out > 0.001f ? p.out : 0.001f)));
+    g_cpFx.flash = p.shot >= 0 ? p.flash * p.flashK : 0.0f;
+    g_cpFx.desat = look * 0.6f; g_cpFx.con = look * 0.5f; g_cpFx.vig = look * 0.8f;
+    InterlockedIncrement(&g_fxTick);
+    Cp_Cam(M, fov, R, U, F, dt);
+    return 1;
+}
+// from Update, before the camera is taken as off: true = this update is the replay's (the camera written)
+static bool CrashPhoto_Update(unsigned char* obj, bool& active, float* M, float* fov, V3 R, V3 U, V3 F, V3 T, float dt)
+{
+    const Config& c = g_cfg;
+    DWORD now = GetTickCount();
+    bool wasActive = g_cp.prevActive, raw = active;
+    g_cp.prevActive = active;
+    // 1.1.1-dev.7: the race's finish (the player's finish time set): our finish scene
+    static int finPrev = -1; static DWORD finCar, finTick;
+    bool finNow = false;
+    {
+        DWORD car = 0;
+        int fs = c.finOn ? PlayerFinished(&car) : -1;
+        if (fs < 0 || car != finCar) { finCar = car; finPrev = fs; }
+        else {
+            if (fs == 1 && finPrev == 0) { finNow = true; finTick = now; Log("finish: the player's finish time set (speed %.1f m/s)", g_playerSpeed); }
+            finPrev = fs;
+        }
+    }
+    bool finRun = g_cp.on && g_cp.kind == 1;
+    if (raw || c.crashMode != 2 || g_free.active) g_cpTail = false;
+    if (finNow && !g_free.active && !Cp_Paused() && !finRun) {
+        if (g_cp.hold || (g_cp.on && g_cp.kind == 0)) Cp_End("(the race's finish)");
+        Fin_Start(T, F, g_speedPeak > g_playerSpeed ? g_speedPeak : g_playerSpeed);
+        finRun = true;
+    }
+    if (finRun) {
+        if (g_free.active) { Cp_End("(free camera)"); return false; }
+        if (Cp_Paused()) { if (++g_cp.pausedFor > 3) { Cp_End("(the game paused)"); return false; } }
+        else g_cp.pausedFor = 0;
+        if (!active) { obj[-0x4C] |= 8; active = true; }
+        int r = Cp_Step(M, fov, R, U, F, T, dt);
+        if (r <= 0) { Cp_End("(finish scene over: the game's finish)"); active = raw; return false; }
+        return true;
+    }
+    if (now - finTick < 5000 && finTick) { InterlockedExchange(&g_crashPending, 0); return false; }   // (no crash replay at the finish: its outro turns the camera off)
+    if (c.crashMode != 2 || g_free.active) {
+        if (g_cp.on || g_cp.hold) Cp_End(g_free.active ? "(free camera)" : "(mode changed)");
+        if (c.crashMode == 2) InterlockedExchange(&g_crashPending, 0);   // (the test key does nothing in the free camera)
+        return false;
+    }
+    bool test = InterlockedExchange(&g_crashPending, 0) != 0;
+    if (!g_cp.on && !g_cp.hold) {
+        if (!active && wasActive && !Cp_Paused()) {
+            bool crash = now - g_playerCrashTick < 600 ||
+                         (g_crashCamFound > 0 && g_speedDrop > 3.0f && g_speedDrop > 0.12f * g_speedPeak);   // (a takedown of another car: we keep our speed, no replay)
+            bool hit = now - g_hitTick < 600 && g_speedPeak > 8.0f && g_speedDrop > 4.0f && g_speedDrop > 0.15f * g_speedPeak;
+            // 1.1.1-dev.2: a wall crash comes with no crash answer and no damage "yes" (seen in the log): the camera goes
+            // off at speed; started at once, called off in 0.25 s if the car keeps its speed (a race's end, its outro)
+            bool fast = g_crashCamFound == 0 && g_speedPeak > 12.0f;
+            if (crash || hit || fast) {
+                Cp_Start(T, F, crash ? "the game's crash of our car" : hit ? "a hard hit, the game's crash camera" : "the camera went off at speed: a wall?", !crash && !hit);
+                Log("crash photo: speed %.1f m/s, lost %.1f; crash answer %lu ms ago, hit %lu ms ago", g_speedPeak, g_speedDrop,
+                    now - g_playerCrashTick, g_hitTick ? now - g_hitTick : 0);
+            } else return false;
+        } else if (test && active) {
+            Cp_Start(T, F, "test key", false);
+        } else return false;
+    }
+    if (Cp_Paused()) {   // (the pause menu: never draw over it)
+        if (++g_cp.pausedFor > 3) { Cp_End("(the game paused)"); return false; }
+    } else g_cp.pausedFor = 0;
+    if (g_cp.hold) {
+        // 1.1.1-dev.2: the rest of the game's crash (3-4 s, its own camera and reset) runs fast under our last shot
+        g_cp.holdT += dt;
+        if (raw) { Log("crash photo: the game's crash over after %.2f s more", g_cp.holdT); Cp_End("(the game's crash is over)"); return false; }
+        if (g_cp.holdT > c.cpHoldMax) { Cp_End("(held long enough: the game's camera)"); g_cpTail = true; return false; }
+        Photo_WriteScale(c.cpSkip);
+        obj[-0x4C] |= 8;
+        active = true;
+        Cp_Cam(M, fov, R, U, F, dt);
+        return true;
+    }
+    if (!active) { obj[-0x4C] |= 8; active = true; }
+    int r = Cp_Step(M, fov, R, U, F, T, dt);
+    if (r < 0) { active = raw; return false; }
+    if (r == 0) {
+        if (!raw && c.cpSkip > 1.0f) {   // (the game's crash still on: hurried through under our last shot)
+            g_cp.hold = true; g_cp.holdT = 0.0f;
+            g_cpFx.flash = g_cpFx.desat = g_cpFx.con = g_cpFx.vig = 0.0f;
+            Log("crash photo: the rest of the game's crash at x%.1f under the last shot", c.cpSkip);
+            Photo_WriteScale(c.cpSkip);
+            Cp_Cam(M, fov, R, U, F, dt);
+            return true;
+        }
+        Cp_End(raw ? "(time back to normal)" : "(time back to normal; the game's crash camera for the rest)");
+        g_cpTail = !raw;
+        active = raw;
+        return false;
+    }
+    return true;
+}
+
+// 1.1.1-dev.8: which side the near-missed car is on: +1 right, -1 left (the car's right axis), 0 not found. The game's
+// object table ([0x10EDB68 + i * 4], each with its matrix at +0xE0, as the player's car) searched for the closest other
+// car-like object beside us; none: an oncoming car passes on the left
+static float NearMissSide(bool oncoming)
+{
+    // 1.1.1-dev.11: the object-table search never found a car (the log: "not found" every time); NewLook follows the
+    // cars it draws (their places and velocities): NewLook_GetCars. The passed car: beside us (1..10 m across), from
+    // 30 m behind to 15 m ahead, the closest across first
+    typedef int(__cdecl* GetCarsFn)(float*, int);
+    static GetCarsFn get; static DWORD tried;
+    if (!get && GetTickCount() - tried > 5000) {
+        tried = GetTickCount();
+        HMODULE m = GetModuleHandleA("NewLook.asi");
+        if (m) get = (GetCarsFn)GetProcAddress(m, "NewLook_GetCars");
+    }
+    V3 cp, cr, cu, cf;
+    if (!PlayerCarFrame(cp, cr, cu, cf)) return oncoming ? -1.0f : 0.0f;
+    float best = 1e9f, side = 0.0f, bLat = 0, bLon = 0; int n = 0;
+    if (get) {
+        static float buf[64 * 6];
+        __try { n = get(buf, 64); } __except (EXCEPTION_EXECUTE_HANDLER) { get = 0; n = 0; }
+        for (int i = 0; i < n; ++i) {
+            V3 d = V3{ buf[i * 6], buf[i * 6 + 1], buf[i * 6 + 2] } - cp;
+            if (!Finite(d) || fabsf(d.y) > 4.0f) continue;
+            float lat = Dot(d, cr), lon = Dot(d, cf);
+            if (fabsf(lat) < 1.0f || fabsf(lat) > 10.0f || lon < -30.0f || lon > 15.0f) continue;
+            float score = fabsf(lat) + fabsf(lon) * 0.3f;
+            if (score < best) { best = score; side = lat > 0.0f ? 1.0f : -1.0f; bLat = lat; bLon = lon; }
+        }
+    }
+    static int said;
+    if (said < 60) { ++said; Log("near miss: the car %s (%.1f m across, %.1f along; %d cars from NewLook%s)%s", side > 0 ? "on the right" : side < 0 ? "on the left" : "not found",
+                                 bLat, bLon, n, get ? "" : ", NewLook_GetCars missing", side == 0.0f && oncoming ? ": oncoming, taken as left" : ""); }
+    if (side == 0.0f && oncoming) side = -1.0f;
+    return side;
+}
+// (1.1.1-dev.11: NewLook follows the cars only while asked: asked each second at speed)
+static void NearMissPing(float speed)
+{
+    typedef int(__cdecl* GetCarsFn)(float*, int);
+    static GetCarsFn get; static DWORD tried, last;
+    if (speed < 8.0f || GetTickCount() - last < 1000) return;
+    last = GetTickCount();
+    if (!get && GetTickCount() - tried > 5000) { tried = GetTickCount(); HMODULE m = GetModuleHandleA("NewLook.asi"); if (m) get = (GetCarsFn)GetProcAddress(m, "NewLook_GetCars"); }
+    float b[6];
+    __try { if (get) get(b, 0); } __except (EXCEPTION_EXECUTE_HANDLER) { get = 0; }
+}
 static void Update(unsigned char* obj)
 {
     State& s = g_st;
@@ -2591,12 +3155,14 @@ static void Update(unsigned char* obj)
     // moved exactly 1/60 s each time: the drone's spring and the speed estimate jerked with it ("the car twitches in
     // the frame"). The game's own step instead.
     else if (c.fixedStep > 0.0f) dt = 1.0f / SimRate(c.fixedStep);
-    s.time += dt;
+    s.time += dt * (g_bb.active && g_bb.scaleAt && g_bb.cur > 0.01f ? g_bb.cur : 1.0f);   // (1.1.1-dev.4: game time in the billboard's slow-down: the car's speed stays true)
     const double st = s.time;   // (the simulation's clock: the car's history is timed by it)
 
     bool fg = GameIsForeground();
     // 0.29: the cop scene cut off (the camera not drawn by us last update: a menu, a cutscene, off): time back
     if (g_cop.active && !g_cop.touched) CopRestore("cut off, time back to normal");
+    if (g_bb.active && !g_bb.touched) BbRestore("cut off, time back to normal");
+    g_bb.touched = false;
     {   // 0.30: who writes the clock's scale (the slow motion was written over): a hardware watch, once
         static bool armed;
         DWORD sa;
@@ -2631,10 +3197,11 @@ static void Update(unsigned char* obj)
         if (KeyPressed(c.trafficKey, s.keyTraffic)) Traffic_Set(!g_traffic.off);
         if (KeyPressed(c.crashTestKey, s.keyCrashTest)) { InterlockedExchange(&g_crashPending, 1); Log("crash: test scene"); }
         if (KeyPressed(c.crashModeKey, s.keyCrashMode)) {
-            g_cfg.crashMode = g_cfg.crashMode == 1 ? 0 : 1;
-            WritePrivateProfileStringA("DroneCam", "CrashMode", g_cfg.crashMode == 1 ? "1" : "0", g_iniPath);
-            MessageBeep(g_cfg.crashMode == 1 ? MB_ICONASTERISK : MB_OK);
-            Log("crash: mode %d (%s)", g_cfg.crashMode, g_cfg.crashMode == 1 ? "drone crash scene" : "game crash camera");
+            g_cfg.crashMode = (g_cfg.crashMode + 1) % 3;   // (1.1.1-dev.1: 0 game, 1 drone scene, 2 photo replay over the game's crash)
+            char mb[4] = { (char)('0' + g_cfg.crashMode), 0 };
+            WritePrivateProfileStringA("DroneCam", "CrashMode", mb, g_iniPath);
+            MessageBeep(g_cfg.crashMode ? MB_ICONASTERISK : MB_OK);
+            Log("crash: mode %d (%s)", g_cfg.crashMode, g_cfg.crashMode == 1 ? "drone crash scene" : g_cfg.crashMode == 2 ? "photo replay over the game's crash" : "game crash camera");
         }
         if (KeyPressed(c.telemetryKey, s.keyTelemetry)) {
             if (g_telActive) TelemetryFlush(); else TelemetryStart(now);
@@ -2683,7 +3250,14 @@ static void Update(unsigned char* obj)
                         abs((int)a.lx - b.lx) > 6000 || abs((int)a.ly - b.ly) > 6000 || abs((int)a.rx - b.rx) > 6000 || abs((int)a.ry - b.ry) > 6000;
         bool front = GameIsForeground();   // (0.43: keys, the mouse, the pad only while the game is in front)
         if (!front) padMoved = false;
-        bool input = padMoved || s.speed > 1.5f || s.idleLast <= 0.0 || TrailPreviewOn();   // (0.57: fitting the trails in NewLook's menu: not idle)
+        // 1.1.1-dev.8: the car moving by its own place, not the camera's look-at point: the game's idle scene moves that
+        // point away (the user: its AFK screen still came; the log: "idle camera: end" 2 s after it was kept away)
+        V3 icp, icr, icu, icf;
+        bool icar = PlayerCarFrame(icp, icr, icu, icf);
+        float carSpd = s.speed;
+        if (icar) { carSpd = s.idleHaveCar && dt > 0.0f ? Len(icp - s.idleCarLast) / dt : 0.0f; s.idleCarLast = icp; s.idleHaveCar = true; }
+        else s.idleHaveCar = false;
+        bool input = padMoved || carSpd > 1.5f || s.idleLast <= 0.0 || TrailPreviewOn();   // (0.57: fitting the trails in NewLook's menu: not idle)
         if (padMoved || s.idleLast <= 0.0) s.idlePad = g_pad;
         if (front && GetLastInputInfo(&li) && GetTickCount() - li.dwTime < 400) input = true;
         if (input) s.idleLast = now;
@@ -2691,9 +3265,14 @@ static void Update(unsigned char* obj)
         bool want = c.idleCam && idleSec >= c.idleCamAfter && !g_free.active && !g_sceneRunning && !g_cop.active;
         // (0.41: the game's idle scene comes at ~60 s: the gameplay camera going off with 40 s and more without input
         // is it, kept away even when ours waits longer; a menu or a cutscene comes after input)
-        bool keep = c.idleCam && idleSec >= (c.idleCamAfter < 40.0f ? c.idleCamAfter : 40.0f) && !g_free.active && !g_sceneRunning && !g_cop.active;
+        bool block = c.idleCam || c.idleBlock;   // (1.1.1-dev.7: the game's idle scene kept away with our idle shots off too)
+        bool keep = block && idleSec >= (c.idleCam && c.idleCamAfter < 40.0f ? c.idleCamAfter : 40.0f) && !g_free.active && !g_sceneRunning && !g_cop.active;
         DWORD gi = g_gameIdleTick;
-        if (c.idleCam && gi && GetTickCount() - gi < 500 && !s.idleGameOff) {
+        if (!c.idleCam && block && gi && GetTickCount() - gi < 500 && !s.idleGameOff) {
+            g_gameIdleTick = 0;
+            s.idleGameOff = true;
+            Log("idle camera: the game asked for its idle scene: kept away (IdleBlockGame; our idle shots off)");
+        } else if (c.idleCam && gi && GetTickCount() - gi < 500 && !s.idleGameOff) {
             // (0.42: the game's own word that it is idle, whatever our input watch says: ours starts now)
             g_gameIdleTick = 0;
             s.idleGameOff = true;
@@ -2704,6 +3283,7 @@ static void Update(unsigned char* obj)
         } else if (input) s.idleGameOff = false;
         else if (keep && !active && s.idlePrevRaw && !s.idleGameOff) { s.idleGameOff = true; Log("idle camera: the game's idle scene after %.0f s without input: kept away", idleSec); }
         s.idlePrevRaw = active;
+        if (!block) s.idleGameOff = false;
         if (!active && Finite(P) && Finite(F) && ((s.idleOn && keep) || s.idleGameOff)) {
             obj[-0x4C] |= 8;
             active = true;
@@ -2712,6 +3292,13 @@ static void Update(unsigned char* obj)
         if (want && !s.idleOn && active) { s.idleOn = true;   // (only from the gameplay camera: a menu left open is not idle)
             s.idleStart = now; Log("idle camera: start (%.0f s without input)", idleSec); }
         else if (!want && s.idleOn) { s.idleOn = false; s.idleKept = false; s.idleW = 0.0f; Log("idle camera: end"); }
+        if (!s.idleOn && !s.idleGameOff) s.idleKept = false;
+        g_idleShown = s.idleOn; g_idleBlocked = s.idleGameOff && !input;
+        // 1.1.1-dev.8: the look-at point while the game's idle scene is kept away: the car's place + its usual offset
+        if (icar) {
+            if (s.idleKept || s.idleGameOff) { if (s.idleHaveOff) T = icp + s.idleTOff; }
+            else if (s.idlePrevRaw && Finite(T) && Len(T - icp) < 4.0f) { s.idleTOff = T - icp; s.idleHaveOff = true; }
+        }
     }
     if (g_free.active && !active && c.freeCamKeepActive && Finite(P) && Finite(F)) {
         // the game went to an idle / attract scene because nobody drives: keep its gameplay camera on
@@ -2719,6 +3306,11 @@ static void Update(unsigned char* obj)
         active = true;
         static DWORD said;
         if (GetTickCount() - said > 5000) { said = GetTickCount(); Log("free camera: kept the gameplay camera on (idle scene)"); }
+    }
+    if (CrashPhoto_Update(obj, active, M, fov, R, U, F, T, dt)) {   // (1.1.1-dev.1: the photo replay over the game's crash)
+        g_camTick = GetTickCount();
+        g_crash.active = false; g_sceneRunning = 0;
+        return;
     }
     g_camTick = GetTickCount();
     if (!active || !Finite(P) || !Finite(T) || !Finite(F) || !(*fov > 1.0f && *fov < 170.0f)) {
@@ -2993,6 +3585,63 @@ static void Update(unsigned char* obj)
         s.airTime = 0.0f;
     }
     s.jump = Smooth(s.jump, s.jumpActive ? 1.0f : 0.0f, dt, s.jumpActive ? c.smoothJumpIn : c.smoothJumpOut);
+    // 1.1.1-dev.4: a billboard: in flight (or just off a ramp: climbing fast) the car loses speed at once while nothing
+    // in the air brakes it; not a crash (the car flies on), no brake held
+    if (s.vel.y > 3.0f && s.speed > 10.0f) g_bb.climbAt = now;
+    bool bbNew = false;
+    {   // (1.1.1-dev.5: the game's count of billboards smashed, one up: a new one)
+        static int last = -1; static double lastAt;
+        int n = BbCount();
+        if (n >= 0) {
+            if (last < 0) Log("billboard: the game's count %d smashed so far", n);
+            else if (n != last) {
+                bool fresh = n == last + 1 && now - lastAt < 0.5 && s.speed > 8.0f;
+                Log("billboard: the game's count %d -> %d (speed %.1f m/s)%s", last, n, s.speed, fresh ? ": a smash" : ": not a smash (a load?)");
+                bbNew = fresh;
+            }
+            last = n; lastAt = now;
+        }
+    }
+    {   // (1.1.1-dev.6: through a billboard's board)
+        static V3 prev; static bool have; static bool wasJump;
+        if (have && Len(T - prev) < 8.0f && s.speed > 8.0f) {
+            int k = BbCrossed(prev, T);
+            if (k >= 0) {
+                const BbBox& q = kBillboards[k];
+                Log("billboard: through #%d (id %X at %.0f %.0f %.0f), speed %.1f m/s, jump %d", k, q.id, q.x, q.y, q.z, s.speed, s.jumpActive ? 1 : 0);
+                bbNew = true;
+            }
+        }
+        if (s.jumpActive && !wasJump) {   // (for the tuning: how far the nearest billboard is when a jump starts)
+            float dd; int k = BbNearest(T, &dd);
+            if (k >= 0 && dd < 80.0f) Log("billboard: a jump %.0f m from #%d (car %.0f %.0f %.0f)", dd, k, T.x, T.y, T.z);
+        }
+        wasJump = s.jumpActive;
+        prev = T; have = true;
+    }
+    {
+        bool air = s.jumpActive || s.airTime > 0.0f || now - g_bb.climbAt < 0.6;
+        float inst = g_speedPeak - g_speedDrop;
+        bool drop = g_speedPeak > c.bbMinSpeed && g_speedDrop > c.bbMinDrop && g_speedDrop > 0.07f * g_speedPeak && inst > 0.5f * g_speedPeak;
+        if (c.bbPhysics && air && g_speedDrop > 1.5f && now - g_bb.saidAt > 0.3) {   // (what a smash looks like: for the tuning)
+            g_bb.saidAt = now;
+            Log("billboard probe: in the air (jump %d, falling %.2f s, climbed %.2f s ago), speed %.1f -> %.1f m/s, brake %.2f%s",
+                s.jumpActive ? 1 : 0, s.airTime, now - g_bb.climbAt, g_speedPeak, inst, s.brake, drop ? " -> a smash" : "");
+        }
+        if (c.bbOn && (bbNew || (c.bbPhysics && air && drop)) && !g_bb.active && now >= g_bb.nextOk && (bbNew || s.brake < 0.3f) && !g_sceneRunning && !g_cop.active &&
+            !g_cp.on && !g_cp.hold && !s.edit && GetTickCount() - g_playerCrashTick > 1000) {
+            DWORD sa = ClockScaleAddr();
+            float sc = 0.0f;
+            if (sa && SafeRead((void*)sa, &sc, 4) && sc > 0.9f && sc < 1.1f) {
+                g_bb.active = true; g_bb.t = 0.0f; g_bb.scaleAt = sa; g_bb.origScale = sc; g_bb.flash = 1.0f; g_bb.w = 0.0f; g_bb.cur = 1.0f;
+                g_bb.side = g_bb.side > 0 ? -1 : 1;
+                g_bb.nextOk = now + c.bbCooldown;
+                float lk = c.bbShake;
+                if (lk > s.land) s.land = lk;
+                Log("billboard: smash (%s), speed %.1f m/s: the scene", bbNew ? "the game's count" : "speed lost in flight", s.speed);
+            }
+        }
+    }
     // 1.1.0-dev.5: the landing's jolt dies away over ~0.35 s; the road's bumps: the car's quick vertical acceleration
     // (its own minus its slow part over 0.4 s), not in the air, more with speed
     s.land *= expf(-dt / 0.12f);
@@ -3543,7 +4192,7 @@ static void Update(unsigned char* obj)
                 V3 cpos;
                 DWORD sa = ClockScaleAddr();
                 float sc = 0;
-                if (!g_sceneRunning && !s.edit && VehiclePos(g_cop.car, cpos) && Len(cpos - T) < c.copMaxDist && sa &&
+                if (!g_sceneRunning && !s.edit && !g_bb.active && VehiclePos(g_cop.car, cpos) && Len(cpos - T) < c.copMaxDist && sa &&
                     SafeRead((void*)sa, &sc, 4) && sc > 0.9f && sc < 1.1f) {
                     g_cop.active = true; g_cop.t = 0.0f; g_cop.pos = cpos; g_cop.scaleAt = sa; g_cop.origScale = sc;
                     g_cop.nextOk = now + c.copCooldown;
@@ -3580,6 +4229,91 @@ static void Update(unsigned char* obj)
                 look = eye + V3{ sinf(yw) * cosf(pw), sinf(pw), cosf(yw) * cosf(pw) } * dist;
                 *fov = Clamp(*fov + c.copFov * w, 10.0f, 150.0f);
                 if (q.t >= tot) CopRestore("finished");
+            }
+            // --- 1.1.1-dev.4: the billboard scene: time down (ease-in), held, back (smooth); the camera back and up a little,
+            // still on the car, the view wider and tilted, over BillboardFovTime; all back with the time
+            if (g_bb.active) {
+                BbScene& b = g_bb;
+                b.touched = true;
+                b.t += dt;
+                float tHold = c.bbSlowIn + c.bbHold, tot = tHold + c.bbOut;
+                float scale;
+                if (b.t < c.bbSlowIn) scale = 1.0f - (1.0f - c.bbScale) * powf(b.t / c.bbSlowIn, c.bbEase);
+                else if (b.t < tHold) scale = c.bbScale;
+                else scale = c.bbScale + (1.0f - c.bbScale) * SmoothStep(tHold, tot, b.t);
+                b.cur = scale;
+                __try { *(float*)b.scaleAt = b.origScale * scale; }
+                __except (EXCEPTION_EXECUTE_HANDLER) { b.scaleAt = 0; }
+                float w;
+                if (b.t < tHold) { w = SmoothStep(0.0f, c.bbFovTime, b.t); b.w0 = w; }
+                else w = b.w0 * (1.0f - SmoothStep(tHold, tot, b.t));
+                b.w = w;
+                V3 back = Norm(V3{ eye.x - T.x, 0.0f, eye.z - T.z });
+                if (Finite(back)) eye = eye + (V3{ 0, c.bbUp, 0 } + back * c.bbBack) * w;   // (the look point kept: on the car)
+                *fov = Clamp(*fov + c.bbFov * w, 10.0f, 150.0f);
+                sr += c.bbRoll * kDeg * w * (float)b.side;
+                b.flash *= expf(-dt / 0.08f);
+                g_bbFx.flash = b.flash * c.bbFlash;
+                g_bbFx.desat = c.bbLook * w * 0.6f; g_bbFx.con = c.bbLook * w * 0.5f; g_bbFx.vig = c.bbLook * w * 0.8f;
+                InterlockedIncrement(&g_fxTick);
+                if (b.t >= tot) BbRestore("finished");
+            }
+            // --- 1.1.1-dev.7: a near miss: the game's counts (nitrous block + 0x9C near misses, + 0xB4 oncoming ones)
+            // went up: the view narrows for a moment (a punch in) and the frame's edges flash; oncoming: stronger
+            {
+                static int nmPrev = -1, ocPrev = -1, said;
+                // 1.1.1-dev.10: a smooth swing (the user: the spring's kick still a poke, a whoosh, not a poke): each near
+                // miss a bell: smootherstep up over NearMissIn (no speed at its start), held NearMissHold, smootherstep down
+                // over NearMissOut; up to 4 at once added up (sideways signed: away from the car), then NearMissSoft smoothing
+                struct NmEv { float t, k, side; bool on; };
+                static NmEv ev[4];
+                static float nmX, nmP;
+                DWORD g = 0, w = 0; int nm = -1, oc = -1;
+                if (c.nmOn) NearMissPing(s.speed);
+                if (SafeRead((void*)0x10EDAD0, &g, 4) && g && SafeRead((void*)(g + 8), &w, 4) && w) {
+                    SafeRead((void*)(w + 0x264E0 + 0x9C), &nm, 4);
+                    SafeRead((void*)(w + 0x264E0 + 0xB4), &oc, 4);
+                }
+                if (nm != nmPrev || oc != ocPrev) {
+                    bool up = (nmPrev >= 0 && nm > nmPrev && nm - nmPrev < 20), upOc = (ocPrev >= 0 && oc > ocPrev && oc - ocPrev < 20);
+                    if (said < 60) { ++said; Log("near miss: count %d -> %d, oncoming %d -> %d (speed %.1f m/s)", nmPrev, nm, ocPrev, oc, s.speed); }
+                    nmPrev = nm; ocPrev = oc;
+                    if (c.nmOn && (up || upOc) && s.speed > 8.0f && !g_bb.active && !g_cop.active) {
+                        float k = upOc ? c.nmOncoming : 1.0f;
+                        float side = NearMissSide(upOc);
+                        int slot = 0;
+                        for (int i = 0; i < 4; ++i) { if (!ev[i].on) { slot = i; break; } if (ev[i].t > ev[slot].t) slot = i; }
+                        ev[slot].on = true; ev[slot].t = 0.0f; ev[slot].k = k; ev[slot].side = side;
+                    }
+                }
+                {
+                    auto S5 = [](float x) { x = Clamp(x, 0.0f, 1.0f); return x * x * x * (x * (x * 6.0f - 15.0f) + 10.0f); };
+                    float wx = 0.0f, wp = 0.0f, tot = c.nmIn + c.nmHold + c.nmOut;
+                    for (int i = 0; i < 4; ++i) {
+                        if (!ev[i].on) continue;
+                        ev[i].t += dt;
+                        if (ev[i].t >= tot) { ev[i].on = false; continue; }
+                        float tt = ev[i].t;
+                        float b = tt < c.nmIn ? S5(tt / c.nmIn) : tt < c.nmIn + c.nmHold ? 1.0f : 1.0f - S5((tt - c.nmIn - c.nmHold) / c.nmOut);
+                        wx += b * ev[i].k * ev[i].side; wp += b * ev[i].k;
+                    }
+                    wx = Clamp(wx, -2.0f, 2.0f); wp = Clamp(wp, 0.0f, 2.0f);
+                    float a = c.nmSoft > 0.001f ? 1.0f - expf(-dt / c.nmSoft) : 1.0f;
+                    nmX += (wx - nmX) * a; nmP += (wp - nmP) * a;
+                    if (fabsf(nmX) < 1e-4f && wx == 0.0f) nmX = 0.0f;
+                    if (fabsf(nmP) < 1e-4f && wp == 0.0f) nmP = 0.0f;
+                }
+                if (nmX != 0.0f || nmP != 0.0f) {
+                    *fov = Clamp(*fov + c.nmFov * nmP, 10.0f, 150.0f);
+                    V3 ncp, ncr, ncu, ncf;
+                    if (nmX != 0.0f && PlayerCarFrame(ncp, ncr, ncu, ncf)) {   // (away from the car, along the car's right; leaning)
+                        V3 rf = Norm(V3{ ncr.x, 0.0f, ncr.z });
+                        if (Finite(rf)) eye = eye + rf * (-nmX * c.nmShift);
+                        sr += c.nmRoll * kDeg * nmX;
+                    }
+                    g_nmEdge = Clamp(c.nmFlash * fabsf(nmP), 0.0f, 1.0f);
+                    InterlockedIncrement(&g_fxTick);
+                } else g_nmEdge = 0.0f;
             }
             // --- 0.40: the idle camera's shots: slow moves round the standing car, hard cuts between them (each its
             // own angle from the car's front, turn, distance, height, rise, aim height, zoom); faded in from the drone
@@ -3701,6 +4435,8 @@ static void Update(unsigned char* obj)
 // 0.34: + the nitro look for NewLook's grading: blue and colour gone (0..1, already times their strengths), and a counter
 // of the updates that set them (it stops: the camera not updated, a menu: NewLook fades them out itself)
 // (0.35: + more contrast, darker edges, after the counter: NewLook dev.27 reads only up to it)
+// 1.1.1-dev.7: a near miss's flash at the frame's edges (0..1), for NewLook's grade
+extern "C" __declspec(dllexport) float __stdcall DroneCam_GetEdgeFlash() { return GetTickCount() - g_camTick < 300 ? g_nmEdge : 0.0f; }
 struct DroneCamState { float nitro, speed, accel, drift, burn, brake, fxBlue, fxDesat; unsigned long fxTick; float fxContrast, fxVignette, fxFlash; };   // (0.39: + the hit's flash)
 static DroneCamState g_shared;
 extern "C" const DroneCamState* __stdcall DroneCam_GetState() { return &g_shared; }
@@ -3715,6 +4451,19 @@ extern "C" void __cdecl Cam_Post(unsigned char* obj)
         g_shared.fxBlue = g_st.nitroFx * g_cfg.nitroFxBlue; g_shared.fxDesat = g_st.nitroFx * g_cfg.nitroFxDesat;
         g_shared.fxContrast = g_st.nitroFx * g_cfg.nitroFxContrast; g_shared.fxVignette = g_st.nitroFx * g_cfg.nitroFxVignette;
         g_shared.fxFlash = g_st.impact * g_cfg.impactFlash;
+        if (g_cp.on) {   // (1.1.1-dev.1: the crash photo replay's flash and look)
+            if (g_cpFx.flash > g_shared.fxFlash) g_shared.fxFlash = g_cpFx.flash;
+            if (g_cpFx.desat > g_shared.fxDesat) g_shared.fxDesat = g_cpFx.desat;
+            if (g_cpFx.con > g_shared.fxContrast) g_shared.fxContrast = g_cpFx.con;
+            if (g_cpFx.vig > g_shared.fxVignette) g_shared.fxVignette = g_cpFx.vig;
+            g_shared.fxBlue = 0.0f;
+        }
+        if (g_bb.active) {   // (1.1.1-dev.4: the billboard scene's flash and look)
+            if (g_bbFx.flash > g_shared.fxFlash) g_shared.fxFlash = g_bbFx.flash;
+            if (g_bbFx.desat > g_shared.fxDesat) g_shared.fxDesat = g_bbFx.desat;
+            if (g_bbFx.con > g_shared.fxContrast) g_shared.fxContrast = g_bbFx.con;
+            if (g_bbFx.vig > g_shared.fxVignette) g_shared.fxVignette = g_bbFx.vig;
+        }
         g_shared.fxTick = (unsigned long)g_fxTick;
     } __except (EXCEPTION_EXECUTE_HANDLER) {
         g_st.faulted = true;
@@ -3885,7 +4634,7 @@ BOOL WINAPI DllMain(HINSTANCE inst, DWORD reason, LPVOID)
     LoadConfig();
     g_st.lastTime = Now();
     Heading_Reset();
-    Log("DroneCam 1.1.0 loaded into %s", exe);
+    Log("DroneCam 1.1.1-dev.12 loaded into %s", exe);
 
     HANDLE h = CreateThread(NULL, 0, InitThread, NULL, 0, NULL);
     if (h) CloseHandle(h);

@@ -8,9 +8,9 @@ burnouts, and turns to the cop who spotted you when a pursuit starts.
 
 [Русская версия](README.ru.md) · [Changelog](CHANGELOG.md)
 
-> Version **1.1.0**: the photo mode, a free camera the world loads around, a jump camera with room to move, NFS13Fix's
-> faster simulation. Needs [NewLook](https://github.com/ZelefRU/nfs-mw-2012-new-look) 2.2.0-dev.514 or newer for the
-> menu and the effects.
+> Version **1.1.1-dev.12** (a development build): a crash photo replay, billboard jump, race finish and near-miss scenes,
+> the game's idle screen kept away. Goes with [NewLook](https://github.com/ZelefRU/nfs-mw-2012-new-look) 2.2.0-dev.541
+> (released together) for the menu and the effects. The last stable: 1.1.0.
 
 ## A mod of its own, built as an add-on to NewLook
 
@@ -64,8 +64,14 @@ the game's speed in the menu); the world keeps loading around the camera whereve
   are in the menu.
 - Turning the camera is even at any frame rate with FPS Unlock (no judder above 60 fps).
 
-**Crash camera (experimental, off by default).** A drone crash scene can replace the game's crash camera
-(`CrashMode=1` in `DroneCam.ini`, or F4 in game). It still has bugs and needs more work, so it ships switched off.
+**Crash photo replay (new in 1.1.1-dev.12, off by default).** `CrashMode=2` in `DroneCam.ini` (or F4 in game): the
+game's crash runs as before and a short slow-motion replay plays over it (three shots with a flash at each cut, a wide
+one, time back); the game's crash frame is hidden meanwhile. `CrashMode=1` (experimental) replaces the game's crash
+camera with the drone.
+
+**Scenes (new in 1.1.1-dev.12):** a billboard smashed in a jump, the race finish and a near miss each get a short scene
+(slow motion, a camera move); while you stand still the game's own idle scene no longer takes the camera. All
+settings in NewLook's menu (DRONE CAM).
 
 ## Requirements
 - Need for Speed: Most Wanted (2012), PC (tested: the Steam version, `NFS13.exe` 1.5.0.0).
@@ -98,7 +104,7 @@ Uninstall: delete `version.dll`, `DroneCam.ini`, `DroneCam.log` (and any `DroneC
 | ' | free camera / photo mode (inside: E D S F move, R / Space up, A down, Ctrl+E / D zoom, Ctrl+S / F roll, G time, wheel speed) |
 | F3 | traffic off / on |
 | F9 | record telemetry (a CSV, for tuning) |
-| F4 / F2 | crash scene mode on / off, play the crash scene now (experimental) |
+| F4 / F2 | crash mode 0 / 1 / 2 (game / drone / photo replay), play the crash scene now |
 
 All keys can be changed in `DroneCam.ini`.
 
